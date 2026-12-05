@@ -2,9 +2,9 @@
 
 This document tracks notable changes, new features, and bug fixes across releases.
 
-## Unreleased
+## v0.46.0
 
-### 🔒 Security: credentials could reach the logs (targeting `v0.46.0`, minor)
+### 🔒 Security: credentials could reach the logs (`v0.46.0`, minor)
 
 > [!IMPORTANT]
 > **If you ever ran `idpscim` with debug logging** (`--debug`, `--log-level debug`, or
@@ -13,7 +13,7 @@ This document tracks notable changes, new features, and bug fixes across release
 > **rotate both credentials**, and delete the affected log streams. See *What to do* below.
 >
 > Reported privately by **Rathnadeepan (HotWater) / HotWater-015** — thank you.
-> <!-- GHSA link added at publication -->
+> Advisory: [GHSA-5w7p-3h59-m3x5](https://github.com/slashdevops/idp-scim-sync/security/advisories/GHSA-5w7p-3h59-m3x5).
 
 #### What leaked, and when
 
@@ -90,7 +90,7 @@ passes unchanged), and so are the AWS and Google API calls made.
 * **`--aws-scim-access-token` on the command line** is visible to other users in the process list and
   is kept in your shell history. Prefer `IDPSCIM_AWS_SCIM_ACCESS_TOKEN` or AWS Secrets Manager.
 
-### Go 1.27.2 and a dependency refresh that clears five HTTP/2 advisories (targeting `v0.46.0`, minor)
+### Go 1.27.2 and a dependency refresh that clears five HTTP/2 advisories (`v0.46.0`, minor)
 
 Maintenance only: no code changed, and sync results, the state file and its hashes are unaffected
 (`internal/model/golden_hash_test.go` passes unchanged).
@@ -121,7 +121,7 @@ Maintenance only: no code changed, and sync results, the state file and its hash
 Verified with `go mod verify`, `govulncheck` (0 vulnerabilities called), `golangci-lint` (0 issues),
 regenerated mocks (no diff) and the full `-race` suite.
 
-### Go 1.27.1, dependency refresh, three crash fixes, and new architecture documentation (targeting `v0.46.0`, minor)
+### Go 1.27.1, dependency refresh, three crash fixes, and new architecture documentation (`v0.46.0`, minor)
 
 > [!IMPORTANT]
 > This release fixes three crash paths that could **permanently stall the sync**, and changes the
@@ -391,9 +391,12 @@ does not validate the credential configuration, and here the service-account JSO
 Secrets Manager unvalidated. It carries a documented `TODO` and is deliberately deferred to its own
 change: it is the Lambda's authentication path and needs separate tests plus a manual run against a
 real Google Workspace tenant.
-### Go 1.27.1 and httpx v0.0.5
+
+### Go 1.27.1 and httpx v0.0.5 (`v0.46.0`)
 
 The module now declares `go 1.27.1` (from 1.26.5) and depends on `github.com/slashdevops/httpx` v0.0.5, the release in which httpx itself moved from Go 1.22 to 1.27. `go fix` applied its 1.27 rewrite in one test file; no runtime behaviour change. `google.golang.org/grpc` (indirect) moved to v1.84.0, which clears [GO-2026-6348](https://pkg.go.dev/vuln/GO-2026-6348) — `govulncheck` was failing CI on `main` for it. Building from source now requires Go 1.27 or later.
+
+## Earlier releases (up to v0.45.1)
 
 ### Template housekeeping: remove dead/misleading IAM grants and standardize on `${AWS::Partition}`
 
