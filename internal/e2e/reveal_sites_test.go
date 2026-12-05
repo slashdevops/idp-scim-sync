@@ -1,4 +1,4 @@
-package secret
+package e2e
 
 import (
 	"go/ast"

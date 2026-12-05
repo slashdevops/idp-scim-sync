@@ -17,17 +17,30 @@ import (
 	"github.com/spf13/viper"
 	"golang.org/x/sync/errgroup"
 
+	"github.com/slashdevops/secret"
+
 	"github.com/slashdevops/idp-scim-sync/internal/config"
 	"github.com/slashdevops/idp-scim-sync/internal/core"
 	"github.com/slashdevops/idp-scim-sync/internal/idp"
 	"github.com/slashdevops/idp-scim-sync/internal/model"
 	"github.com/slashdevops/idp-scim-sync/internal/repository"
 	"github.com/slashdevops/idp-scim-sync/internal/scim"
-	"github.com/slashdevops/idp-scim-sync/internal/secret"
 	"github.com/slashdevops/idp-scim-sync/internal/version"
 	"github.com/slashdevops/idp-scim-sync/pkg/aws"
 	"github.com/slashdevops/idp-scim-sync/pkg/google"
 )
+
+// ConfigureRedaction sets how the default secret registry matches the
+// Google Workspace service-account key in output: only its private_key and
+// private_key_id are secret, so the project ID, client ID and Google URLs it
+// also holds stay readable wherever they appear, such as in group addresses.
+// The whole key is still matched in every encoding.
+//
+// Both binaries call it first. It applies in place, so its order relative to
+// registering a value does not matter.
+func ConfigureRedaction() {
+	secret.Configure(secret.WithFragmenter(secret.JSONFields("private_key", "private_key_id")))
+}
 
 // ErrServiceAccountContentAsPath is returned when the service-account file
 // setting holds the content of a key rather than a path to one. The error

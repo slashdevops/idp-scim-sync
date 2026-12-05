@@ -87,6 +87,8 @@ github.com/sagikazarmark/locafero v0.12.0 h1:/NQhBAkUb4+fH1jivKHWusDYFjMOOKU88ee
 github.com/sagikazarmark/locafero v0.12.0/go.mod h1:sZh36u/YSZ918v0Io+U9ogLYQJ9tLLBmM4eneO6WwsI=
 github.com/slashdevops/httpx v0.0.5 h1:luTWEX6UvmMcG10J8CrnqsRQR6/SdeoPlHVZSCVSkyY=
 github.com/slashdevops/httpx v0.0.5/go.mod h1:xu6LscPtsKYePySTE5pC8FUcAQa9XTR4QqO6MV0KDpk=
+github.com/slashdevops/secret v0.0.1 h1:QZroKHWEpU2FQSjafQm8nf2fZ9P5j/P+6fJC0fVbr6w=
+github.com/slashdevops/secret v0.0.1/go.mod h1:1VTHmzARuAyWUpJ0ixJZv7fWk9KZ7NUrC/QRPJsnGXQ=
 github.com/spf13/afero v1.16.1 h1:3J6xR0LbGJ/XS0gcwrRzUK5vLGQFbt6PmO/VeWtx3jQ=
 github.com/spf13/afero v1.16.1/go.mod h1:0S9JUKNk8IUgcjRxCWaBZ//MdQXBtIrpRlWFRhSM0/o=
 github.com/spf13/cast v1.10.0 h1:h2x0u2shc1QuLHfxi+cTJvs30+ZAHOGRic8uyGTDWxY=

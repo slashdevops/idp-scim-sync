@@ -5,7 +5,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 
-	"github.com/slashdevops/idp-scim-sync/internal/secret"
+	"github.com/slashdevops/secret"
 )
 
 func TestNew(t *testing.T) {

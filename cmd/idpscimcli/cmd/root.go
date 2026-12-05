@@ -15,8 +15,9 @@ import (
 	"github.com/spf13/cobra"
 	"github.com/spf13/viper"
 
+	"github.com/slashdevops/secret"
+
 	"github.com/slashdevops/idp-scim-sync/internal/config"
-	"github.com/slashdevops/idp-scim-sync/internal/secret"
 	"github.com/slashdevops/idp-scim-sync/internal/setup"
 	"github.com/slashdevops/idp-scim-sync/internal/version"
 )
@@ -56,6 +57,7 @@ Check your AWS Single Sign-On (SSO) / Google Workspace Groups users and groups a
 // written: the log package, the default slog logger used until the
 // configured one is installed, and cobra's usage, error and command output.
 func Execute() {
+	setup.ConfigureRedaction()
 	log.SetOutput(stderr)
 	slog.SetDefault(slog.New(slog.NewTextHandler(stderr, nil)))
 	rootCmd.SetOut(stdout)

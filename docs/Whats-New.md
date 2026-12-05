@@ -69,6 +69,11 @@ The fix removes the two debug dumps, then makes a repeat structurally impossible
   across every credential source, log level and format, and fails if a credential appears anywhere
   in their output.
 
+The redaction types come from a new dependency,
+[`github.com/slashdevops/secret`](https://github.com/slashdevops/secret) v0.0.1: a
+standard-library-only package, Apache-2.0, maintained alongside this project and usable by any Go
+program that handles credentials.
+
 Sync results, the state file and its hashes are unaffected (`internal/model/golden_hash_test.go`
 passes unchanged), and so are the AWS and Google API calls made.
 

@@ -13,7 +13,7 @@ import (
 	"path"
 	"strings"
 
-	"github.com/slashdevops/idp-scim-sync/internal/secret"
+	"github.com/slashdevops/secret"
 )
 
 // AWS SSO SCIM API

@@ -12,7 +12,7 @@ import (
 
 	"github.com/spf13/viper"
 
-	"github.com/slashdevops/idp-scim-sync/internal/secret"
+	"github.com/slashdevops/secret"
 )
 
 // credentialName matches field names that suggest a credential.

@@ -41,10 +41,10 @@ linters:
         - (io.ReadCloser).Close
         - (io.Closer).Close
 
-    # Part of the guarantee that no credential reaches the output (layer L4 in
-    # internal/secret/docs.go). Every byte this program writes must pass a
-    # secret.Writer; these are the calls that would write around one, or that
-    # dump configuration wholesale. A justified exception takes a
+    # Part of the guarantee that no credential reaches the output (layer 4 in
+    # docs/Architecture.md, Credential handling). Every byte this program writes
+    # must pass a secret.Writer; these are the calls that would write around
+    # one, or that dump configuration wholesale. A justified exception takes a
     # `//nolint:forbidigo // <reason>` that a reviewer can see.
     forbidigo:
       # Match on type information, not source text, so an aliased import or a

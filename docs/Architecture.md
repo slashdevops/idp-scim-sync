@@ -452,18 +452,22 @@ flowchart LR
     REG -.-> SCRUB
 ```
 
-1. **A type that cannot be printed** (`internal/secret.String`). Every `fmt` verb, `slog`, JSON,
+1. **A type that cannot be printed** (`secret.String`, from
+   [`github.com/slashdevops/secret`](https://github.com/slashdevops/secret), a standard-library-only
+   package this project maintains). Every `fmt` verb, `slog`, JSON,
    YAML and text marshalling render `[REDACTED]`, including when the value sits in an unexported
    field, where `fmt` cannot call methods: the value is held behind a pointer, so reflection prints
    an address. The value comes out only through `Reveal()`, at the sites listed in
-   `internal/secret/reveal_sites_test.go`.
+   `internal/e2e/reveal_sites_test.go`.
 2. **An allow-listed configuration log.** `config.Config` implements `slog.LogValuer` by naming
    the fields it prints, and reports each credential as `…_set=true`. A field added later is not
    logged until someone adds it to the list.
 3. **One redacting choke point.** `New`, `Set` and `UnmarshalText` register each value in a
    process-wide registry, with the forms a log handler or error message may re-encode it into:
    JSON-escaped, Go-quoted, and for a service-account key each line of the private key and the key
-   ID. `secret.Writer` wraps stdout and stderr and replaces any of them before the bytes leave the
+   ID. `setup.ConfigureRedaction`, which both binaries call first, limits a key's fragments to its
+   `private_key` and `private_key_id` fields, so the project ID and client ID it also holds stay
+   readable wherever they appear. `secret.Writer` wraps stdout and stderr and replaces any of them before the bytes leave the
    process. Each binary installs its writers before anything can be written: the `log` package, the
    default `slog` logger, the configured logger and cobra's output. The Lambda handler returns its
    error through `secret.ScrubError`, which keeps `errors.Is`/`errors.As` working.

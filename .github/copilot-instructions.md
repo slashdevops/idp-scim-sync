@@ -67,8 +67,9 @@ one is how you cause a silent production incident.
 8. **A `buildUser` that returns `nil` means "reject this record".** Callers must skip and warn, never
    store the `nil`.
 9. **Credentials never reach any output.** The SCIM access token and the service-account key are
-   `secret.String` (`internal/secret`) from the moment they are read; never copy one into a `string`
-   field. Call `Reveal()` only at the sites listed in `internal/secret/reveal_sites_test.go`. All
+   `secret.String` ([`github.com/slashdevops/secret`](https://github.com/slashdevops/secret)) from
+   the moment they are read; never copy one into a `string` field. Call `Reveal()` only at the sites
+   listed in `internal/e2e/reveal_sites_test.go`. All
    output goes through the `secret.Writer`s installed in `cmd/*/cmd/root.go`: log with `slog`, print
    command output to `cmd.OutOrStdout()`, and never use `fmt.Print*`, `os.Stdout`/`os.Stderr`,
    `cobra.CheckErr`, `viper.AllSettings`, or AWS SDK / httpx request logging (`golangci-lint`

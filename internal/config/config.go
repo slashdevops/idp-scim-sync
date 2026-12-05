@@ -9,8 +9,9 @@ import (
 
 	"github.com/go-viper/mapstructure/v2"
 
+	"github.com/slashdevops/secret"
+
 	"github.com/slashdevops/idp-scim-sync/internal/model"
-	"github.com/slashdevops/idp-scim-sync/internal/secret"
 )
 
 const (

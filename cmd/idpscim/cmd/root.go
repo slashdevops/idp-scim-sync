@@ -13,8 +13,9 @@ import (
 	"github.com/aws/aws-lambda-go/lambda"
 	"github.com/spf13/cobra"
 
+	"github.com/slashdevops/secret"
+
 	"github.com/slashdevops/idp-scim-sync/internal/config"
-	"github.com/slashdevops/idp-scim-sync/internal/secret"
 	"github.com/slashdevops/idp-scim-sync/internal/setup"
 	"github.com/slashdevops/idp-scim-sync/internal/version"
 )
@@ -54,6 +55,7 @@ AWS SSO SCIM API (https://docs.aws.amazon.com/singlesignon/latest/developerguide
 // failed invocation), the default slog logger used until the configured one is
 // installed, and cobra's usage and error output.
 func Execute() {
+	setup.ConfigureRedaction()
 	log.SetOutput(stderr)
 	slog.SetDefault(slog.New(slog.NewTextHandler(stderr, nil)))
 	rootCmd.SetOut(stdout)

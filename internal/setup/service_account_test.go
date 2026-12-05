@@ -7,8 +7,9 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/slashdevops/secret"
+
 	"github.com/slashdevops/idp-scim-sync/internal/config"
-	"github.com/slashdevops/idp-scim-sync/internal/secret"
 )
 
 func TestServiceAccountKey(t *testing.T) {
