@@ -14,7 +14,7 @@ permissions:
 jobs:
   build:
     name: Build and Publish Container Images
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-26.04
     defaults:
       # pipefail so `make ... | tee $GITHUB_STEP_SUMMARY` propagates the
       # upstream make exit code instead of being swallowed by tee's exit 0.
@@ -29,13 +29,26 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
 
       - name: Install Podman and cross-arch emulation
-        # qemu-user-static + binfmt-support register QEMU user-mode handlers
-        # in /proc/sys/fs/binfmt_misc so podman can RUN steps inside arm64
-        # images on this amd64 runner (the Containerfile's `apk add` step
-        # otherwise dies with "exec /bin/sh: Exec format error").
+        # qemu-user-binfmt registers QEMU user-mode handlers in
+        # /proc/sys/fs/binfmt_misc so podman can RUN steps inside arm64 images
+        # on this amd64 runner (the Containerfile's `apk add` step otherwise
+        # dies with "exec /bin/sh: Exec format error"). Ubuntu 26.04 dropped
+        # qemu-user-static: qemu-user is now statically linked, and
+        # qemu-user-binfmt registers it with the F flag that containers need.
         run: |
           sudo apt-get update
-          sudo apt-get install -y podman qemu-user-static binfmt-support
+          sudo apt-get install -y podman qemu-user-binfmt
+
+      - name: Check arm64 emulation
+        # Fail here, not halfway through the image build, when the handler is
+        # missing or lacks the F (fix-binary) flag.
+        run: |
+          handler=/proc/sys/fs/binfmt_misc/qemu-aarch64
+          if [ ! -e "$handler" ]; then
+            sudo systemctl restart systemd-binfmt
+          fi
+          cat "$handler"
+          grep -Eq '^flags: .*F' "$handler"
 
       - name: Tools and versions
         run: |
