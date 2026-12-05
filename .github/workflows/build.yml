@@ -87,7 +87,12 @@ jobs:
       - name: govulncheck
         uses: golang/govulncheck-action@032d45514ae346b1db93c04b0c90b841c370344f  # v1.1.0
         with:
-          go-version-file: ./go.mod
+          # The action defaults go-version-input to "stable" (an empty value
+          # also falls back to it) and passes it to setup-go alongside
+          # go-version-file, where go-version wins: govulncheck ran on the
+          # latest Go, not this module's. Pass the version the "Set up Go 1.x"
+          # step installed from go.mod.
+          go-version-input: ${{ steps.go.outputs.go-version }}
           repo-checkout: false
 
       - name: Build
