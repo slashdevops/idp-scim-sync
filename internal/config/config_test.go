@@ -4,6 +4,8 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/assert"
+
+	"github.com/slashdevops/secret"
 )
 
 func TestNew(t *testing.T) {
@@ -31,7 +33,7 @@ func validConfig() Config {
 		LogLevel:              "info",
 		LogFormat:             "json",
 		AWSSCIMEndpoint:       "https://scim.example.com",
-		AWSSCIMAccessToken:    "token",
+		AWSSCIMAccessToken:    secret.New("token-for-validate"),
 		GWSServiceAccountFile: "credentials.json",
 		GWSUserEmail:          "admin@example.com",
 	}
@@ -82,7 +84,7 @@ func TestValidate(t *testing.T) {
 
 	t.Run("missing AWS SCIM access token", func(t *testing.T) {
 		cfg := validConfig()
-		cfg.AWSSCIMAccessToken = ""
+		cfg.AWSSCIMAccessToken = secret.String{}
 		err := cfg.Validate()
 		assert.ErrorIs(t, err, ErrMissingAWSSCIMAccessToken)
 	})
@@ -105,7 +107,7 @@ func TestValidate(t *testing.T) {
 		cfg := validConfig()
 		cfg.UseSecretsManager = true
 		cfg.AWSSCIMEndpoint = ""
-		cfg.AWSSCIMAccessToken = ""
+		cfg.AWSSCIMAccessToken = secret.String{}
 		cfg.GWSServiceAccountFile = ""
 		cfg.GWSUserEmail = ""
 		assert.NoError(t, cfg.Validate())

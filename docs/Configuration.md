@@ -67,7 +67,8 @@ Important notes:
 
 * `sync_method` currently supports `groups`
 * `sync_user_fields` is optional; when empty, all supported optional user attributes are synced
-* `use_secrets_manager=true` tells the program to resolve credential values from AWS Secrets Manager using the configured secret names
+* `use_secrets_manager=true` tells the program to resolve credential values from AWS Secrets Manager using the configured secret names. The service-account secret holds the key file's content (JSON). Outside Lambda, a value that is not JSON is taken as a path to the key file, so a secret that stores a path keeps working
+* `gws_service_account_file` is a **path** to the key file, never the key itself. A key's content passed here is refused, with an error that does not repeat it
 * The code default for `aws_s3_bucket_key` is `state.json`, while the AWS SAM template overrides it to `data/state.json` unless you change the template parameter
 
 ### Log levels
@@ -91,6 +92,25 @@ warning. Any other value falls back to `info` with a warning.
 query the structured fields.
 
 Setting `debug: true` (or `--debug`/`-d`) is a shortcut that forces `log_level` to `debug`.
+
+### What the logs never contain
+
+From v0.46.0, no log level prints a credential. The SCIM access token and the service-account key
+are removed from every log record, error and command output, in whatever encoding the handler
+applies, and replaced with `[REDACTED]`. At debug level the configuration is logged through an
+allow-list that reports only whether each credential is set:
+
+```text
+level=DEBUG msg="app config" ... config.gws_user_email=admin@example.com config.gws_service_account_set=true config.gws_service_account_file=/path/to/key.json ... config.aws_scim_endpoint=https://example.awsapps.com/scim/v2/ config.aws_scim_access_token_set=true ...
+```
+
+The SCIM endpoint and the Workspace admin email stay readable: they identify, they do not
+authenticate, and they help diagnosis. Debug output also records user and group data from your
+directory, so keep debug logging short-lived. Releases before v0.46.0 did log both credentials at
+debug level; see [What's New](Whats-New.md).
+
+A failed run ends with one error record on stderr, in the configured format, followed by usage,
+and exit status 1.
 
 ## Config File Example
 
@@ -134,7 +154,12 @@ Or point to a specific file:
 
 ## CLI Example
 
-Use flags directly for one-off tests or automation:
+Use flags directly for one-off tests or automation.
+
+> [!WARNING]
+> A token passed with `--aws-scim-access-token` is visible to other users in the process list and
+> stays in your shell history. Prefer `IDPSCIM_AWS_SCIM_ACCESS_TOKEN`, the config file (readable only
+> by you), or AWS Secrets Manager.
 
 ```bash
 ./build/idpscim \

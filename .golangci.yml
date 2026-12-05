@@ -17,6 +17,7 @@ linters:
     - bodyclose      # HTTP response bodies must be closed; this package makes many requests
     - copyloopvar    # redundant loop-variable copies, obsolete since Go 1.22
     - errorlint      # %v instead of %w, and errors compared with == instead of errors.Is
+    - forbidigo      # output paths that bypass secret.Writer; see its settings
     - misspell
     - nilerr         # returning nil after a non-nil error check
     - revive         # golint successor, for exported-symbol documentation
@@ -39,6 +40,33 @@ linters:
       exclude-functions:
         - (io.ReadCloser).Close
         - (io.Closer).Close
+
+    # Part of the guarantee that no credential reaches the output (layer 4 in
+    # docs/Architecture.md, Credential handling). Every byte this program writes
+    # must pass a secret.Writer; these are the calls that would write around
+    # one, or that dump configuration wholesale. A justified exception takes a
+    # `//nolint:forbidigo // <reason>` that a reviewer can see.
+    forbidigo:
+      # Match on type information, not source text, so an aliased import or a
+      # value of the type (v := viper.New(); v.AllSettings()) is caught too.
+      analyze-types: true
+      forbid:
+        - pattern: ^print(ln)?$
+          msg: the builtins write to os.Stderr directly; log with slog
+        - pattern: ^fmt\.Print(f|ln)?$
+          msg: writes to os.Stdout directly; write to cmd.OutOrStdout() or log with slog
+        - pattern: ^os\.(Stdout|Stderr)$
+          msg: the raw standard streams bypass secret.Writer; use the writers set up in cmd/*/cmd/root.go
+        - pattern: ^log\.(Print|Fatal|Panic)(f|ln)?$
+          msg: use slog, whose default handler writes through secret.Writer
+        - pattern: ^cobra\.CheckErr$
+          msg: writes the error to os.Stderr directly; return it, or log it with slog
+        - pattern: ^viper\.(Viper\.)?(AllSettings|Debug|DebugTo)$
+          msg: dumps every setting, credentials included; log config.Config, whose LogValue is an allow-list
+        - pattern: ^(aws\.Config\.ClientLogMode|config\.WithClientLogMode)$
+          msg: AWS SDK wire logging records request and response bodies, which carry secrets
+        - pattern: ^httpx\.ClientBuilder\.WithLogger$
+          msg: an HTTP client logger can record the Authorization header; get this reviewed first
 
     govet:
       enable-all: true
@@ -80,6 +108,9 @@ linters:
           # backed by strings.Reader, so they hold no connection to leak.
           # bodyclose stays enabled for production code, which is the point.
           - bodyclose
+          # Tests print to buffers and build fixtures; the binaries' output
+          # paths are what the rule protects.
+          - forbidigo
 
 formatters:
   enable:

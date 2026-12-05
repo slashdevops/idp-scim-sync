@@ -2,7 +2,9 @@ package setup
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"os"
 	"path/filepath"
@@ -15,6 +17,8 @@ import (
 	"github.com/spf13/viper"
 	"golang.org/x/sync/errgroup"
 
+	"github.com/slashdevops/secret"
+
 	"github.com/slashdevops/idp-scim-sync/internal/config"
 	"github.com/slashdevops/idp-scim-sync/internal/core"
 	"github.com/slashdevops/idp-scim-sync/internal/idp"
@@ -26,29 +30,51 @@ import (
 	"github.com/slashdevops/idp-scim-sync/pkg/google"
 )
 
-// Logger builds a slog.Logger for the given level and format, installs it as
-// the process default, and returns it.
+// ConfigureRedaction sets how the default secret registry matches the
+// Google Workspace service-account key in output: only its private_key and
+// private_key_id are secret, so the project ID, client ID and Google URLs it
+// also holds stay readable wherever they appear, such as in group addresses.
+// The whole key is still matched in every encoding.
+//
+// Both binaries call it first. It applies in place, so its order relative to
+// registering a value does not matter.
+func ConfigureRedaction() {
+	secret.Configure(secret.WithFragmenter(secret.JSONFields("private_key", "private_key_id")))
+}
+
+// ErrServiceAccountContentAsPath is returned when the service-account file
+// setting holds the content of a key rather than a path to one. The error
+// deliberately does not repeat the value.
+var ErrServiceAccountContentAsPath = errors.New("the Google Workspace service account file setting holds the content of a key, not a path to a file; pass the path to the key file instead")
+
+// Logger builds a slog.Logger for the given level and format, writing to w,
+// installs it as the process default, and returns it.
 //
 // Both binaries route through this function so their logging behaviour cannot
-// drift apart.
-func Logger(logLevel, logFormat string) *slog.Logger {
-	logHandlerOptions := handlerOptions(logLevel)
-
-	var logHandler slog.Handler
-	switch strings.ToLower(logFormat) {
-	case "json":
-		logHandler = slog.NewJSONHandler(os.Stdout, logHandlerOptions)
-	case "text":
-		logHandler = slog.NewTextHandler(os.Stdout, logHandlerOptions)
-	default:
-		slog.Warn("unknown log format, using text", "format", logFormat)
-		logHandler = slog.NewTextHandler(os.Stdout, logHandlerOptions)
-	}
-
-	logger := slog.New(logHandler)
+// drift apart. They pass a *secret.Writer as w, so no registered credential
+// reaches the log whatever a call site logs.
+func Logger(w io.Writer, logLevel, logFormat string) *slog.Logger {
+	logger := slog.New(Handler(w, logLevel, logFormat))
 	slog.SetDefault(logger)
 
 	return logger
+}
+
+// Handler returns an slog.Handler for the given level and format, writing to
+// w. Logger uses it; the binaries also use it to report a failed run on
+// stderr in the configured format.
+func Handler(w io.Writer, logLevel, logFormat string) slog.Handler {
+	logHandlerOptions := handlerOptions(logLevel)
+
+	switch strings.ToLower(logFormat) {
+	case "json":
+		return slog.NewJSONHandler(w, logHandlerOptions)
+	case "text":
+		return slog.NewTextHandler(w, logHandlerOptions)
+	default:
+		slog.Warn("unknown log format, using text", "format", logFormat)
+		return slog.NewTextHandler(w, logHandlerOptions)
+	}
 }
 
 // handlerOptions maps a configured log level onto slog handler options.
@@ -138,8 +164,15 @@ func Configuration(cfg *config.Config) error {
 		}
 	}
 
-	if err := viper.Unmarshal(cfg); err != nil {
+	if err := viper.Unmarshal(cfg, viper.DecodeHook(config.DecodeHook())); err != nil {
 		return fmt.Errorf("cannot unmarshal config: %w", err)
+	}
+
+	// A key pasted where its path belongs is a credential from this moment:
+	// registering it means no later output can carry it, not even the
+	// "cannot open <path>" error it would otherwise produce.
+	if config.LooksLikeServiceAccountJSON(cfg.GWSServiceAccountFile) {
+		secret.Register(cfg.GWSServiceAccountFile)
 	}
 
 	if cfg.Debug {
@@ -183,19 +216,23 @@ func Secrets(ctx context.Context, cfg *config.Config) error {
 // fetchSecrets reads the four secrets concurrently and assigns each to its
 // field in cfg.
 //
+// The two credentials go into secret.String fields, which registers them with
+// every secret.Writer the moment they arrive. The service-account key goes into
+// GWSServiceAccount, never into the path field GWSServiceAccountFile.
+//
 // The four goroutines write to four distinct fields, so no lock is needed. They
 // share one errgroup context, so the first failure cancels whichever reads are
 // still outstanding rather than letting them run to completion for a result the
 // caller will discard.
 func fetchSecrets(ctx context.Context, secrets secretsFetcher, cfg *config.Config) error {
 	reads := []struct {
+		set  func(string)
 		name string
-		dest *string
 	}{
-		{cfg.GWSUserEmailSecretName, &cfg.GWSUserEmail},
-		{cfg.GWSServiceAccountFileSecretName, &cfg.GWSServiceAccountFile},
-		{cfg.AWSSCIMAccessTokenSecretName, &cfg.AWSSCIMAccessToken},
-		{cfg.AWSSCIMEndpointSecretName, &cfg.AWSSCIMEndpoint},
+		{name: cfg.GWSUserEmailSecretName, set: func(v string) { cfg.GWSUserEmail = v }},
+		{name: cfg.GWSServiceAccountFileSecretName, set: func(v string) { cfg.GWSServiceAccount = secret.New(v) }},
+		{name: cfg.AWSSCIMAccessTokenSecretName, set: func(v string) { cfg.AWSSCIMAccessToken = secret.New(v) }},
+		{name: cfg.AWSSCIMEndpointSecretName, set: func(v string) { cfg.AWSSCIMEndpoint = v }},
 	}
 
 	g, ctx := errgroup.WithContext(ctx)
@@ -209,7 +246,7 @@ func fetchSecrets(ctx context.Context, secrets secretsFetcher, cfg *config.Confi
 				return fmt.Errorf("cannot get secretmanager value for %q: %w", read.name, err)
 			}
 
-			*read.dest = value
+			read.set(value)
 
 			return nil
 		})
@@ -218,18 +255,56 @@ func fetchSecrets(ctx context.Context, secrets secretsFetcher, cfg *config.Confi
 	return g.Wait()
 }
 
+// ServiceAccountKey returns the Google Workspace service-account key that cfg
+// points at, as a secret.String.
+//
+//   - From AWS Secrets Manager (always in Lambda): the secret's value is the
+//     key itself. Outside Lambda, a value that is not JSON is taken as a path
+//     to the key file, which keeps working any deployment that stored a path
+//     in the secret.
+//   - Otherwise: the key is read from the file at GWSServiceAccountFile.
+func ServiceAccountKey(cfg *config.Config) (secret.String, error) {
+	if !cfg.GWSServiceAccount.IsZero() {
+		if cfg.IsLambda || config.LooksLikeServiceAccountJSON(cfg.GWSServiceAccount.Reveal()) {
+			return cfg.GWSServiceAccount, nil
+		}
+
+		return ReadServiceAccountFile(cfg.GWSServiceAccount.Reveal())
+	}
+
+	if cfg.IsLambda {
+		return secret.String{}, fmt.Errorf("the Google Workspace service account key from secret %q is empty", cfg.GWSServiceAccountFileSecretName)
+	}
+
+	return ReadServiceAccountFile(cfg.GWSServiceAccountFile)
+}
+
+// ReadServiceAccountFile reads a service-account key file and returns its
+// content as a secret.String. It refuses a value that is itself a key, with
+// an error that does not repeat it.
+func ReadServiceAccountFile(path string) (secret.String, error) {
+	if config.LooksLikeServiceAccountJSON(path) {
+		secret.Register(path)
+		return secret.String{}, ErrServiceAccountContentAsPath
+	}
+
+	content, err := os.ReadFile(path)
+	if err != nil {
+		return secret.String{}, fmt.Errorf("cannot read google workspace service account file: %w", err)
+	}
+
+	return secret.New(string(content)), nil
+}
+
 // SyncService sets up the sync service
 func SyncService(ctx context.Context, cfg *config.Config) (*core.SyncService, error) {
-	// cfg.GWSServiceAccountFile could be a file path or a content of the file
-	gwsServiceAccountContent := []byte(cfg.GWSServiceAccountFile)
-
-	if !cfg.IsLambda {
-		gwsServiceAccount, err := os.ReadFile(cfg.GWSServiceAccountFile)
-		if err != nil {
-			return nil, fmt.Errorf("cannot read google workspace service account file: %w", err)
-		}
-		gwsServiceAccountContent = gwsServiceAccount
+	serviceAccountKey, err := ServiceAccountKey(cfg)
+	if err != nil {
+		return nil, err
 	}
+	// Keep the resolved key, so the config reports it as set and a later
+	// resolution does not read the file again.
+	cfg.GWSServiceAccount = serviceAccountKey
 
 	idpClient := httpx.NewClientBuilder().
 		WithMaxRetries(10).
@@ -242,7 +317,7 @@ func SyncService(ctx context.Context, cfg *config.Config) (*core.SyncService, er
 
 	gServiceConfig := google.DirectoryServiceConfig{
 		UserEmail:      cfg.GWSUserEmail,
-		ServiceAccount: gwsServiceAccountContent,
+		ServiceAccount: []byte(serviceAccountKey.Reveal()),
 		Scopes:         cfg.GWSServiceAccountScopes,
 		UserAgent:      userAgent,
 		Client:         idpClient,
@@ -279,7 +354,7 @@ func SyncService(ctx context.Context, cfg *config.Config) (*core.SyncService, er
 		WithRetryMaxDelay(10 * time.Second).
 		Build()
 
-	awsSCIM, err := aws.NewSCIMService(scimClient, cfg.AWSSCIMEndpoint, cfg.AWSSCIMAccessToken)
+	awsSCIM, err := aws.NewSCIMService(scimClient, cfg.AWSSCIMEndpoint, cfg.AWSSCIMAccessToken.Reveal())
 	if err != nil {
 		return nil, fmt.Errorf("cannot create aws scim service: %w", err)
 	}

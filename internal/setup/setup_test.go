@@ -47,7 +47,7 @@ func TestFetchSecrets_populatesEveryField(t *testing.T) {
 	fetcher := &fakeSecretsFetcher{values: map[string]string{
 		cfg.GWSUserEmailSecretName:          "admin@example.com",
 		cfg.GWSServiceAccountFileSecretName: `{"type":"service_account"}`,
-		cfg.AWSSCIMAccessTokenSecretName:    "token-abc",
+		cfg.AWSSCIMAccessTokenSecretName:    "token-abc-0123456789",
 		cfg.AWSSCIMEndpointSecretName:       "https://scim.example.com/v2",
 	}}
 
@@ -58,11 +58,14 @@ func TestFetchSecrets_populatesEveryField(t *testing.T) {
 	if cfg.GWSUserEmail != "admin@example.com" {
 		t.Errorf("GWSUserEmail = %q", cfg.GWSUserEmail)
 	}
-	if cfg.GWSServiceAccountFile != `{"type":"service_account"}` {
-		t.Errorf("GWSServiceAccountFile = %q", cfg.GWSServiceAccountFile)
+	if got := cfg.GWSServiceAccount.Reveal(); got != `{"type":"service_account"}` {
+		t.Errorf("GWSServiceAccount = %q", got)
 	}
-	if cfg.AWSSCIMAccessToken != "token-abc" {
-		t.Errorf("AWSSCIMAccessToken = %q", cfg.AWSSCIMAccessToken)
+	if cfg.GWSServiceAccountFile != config.DefaultGWSServiceAccountFile {
+		t.Errorf("GWSServiceAccountFile = %q; the key must not land in the path field", cfg.GWSServiceAccountFile)
+	}
+	if got := cfg.AWSSCIMAccessToken.Reveal(); got != "token-abc-0123456789" {
+		t.Errorf("AWSSCIMAccessToken = %q", got)
 	}
 	if cfg.AWSSCIMEndpoint != "https://scim.example.com/v2" {
 		t.Errorf("AWSSCIMEndpoint = %q", cfg.AWSSCIMEndpoint)

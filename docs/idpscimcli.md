@@ -49,6 +49,12 @@ These flags apply to the whole CLI:
 
 `idpscimcli` is **read-only**. It never writes to Google Workspace or AWS.
 
+## Errors
+
+A failed run ends with one log record on stderr, in the configured format, followed by the
+command's usage, and exits with status 1. Credentials never appear in it: they show as
+`[REDACTED]`.
+
 ## AWS Commands
 
 Use the `aws` command group to inspect the AWS IAM Identity Center SCIM API.
@@ -58,7 +64,7 @@ Use the `aws` command group to inspect the AWS IAM Identity Center SCIM API.
 | Flag | Purpose | Default |
 | --- | --- | --- |
 | `--aws-scim-endpoint`, `-e` | AWS IAM Identity Center SCIM endpoint | — |
-| `--aws-scim-access-token`, `-t` | AWS IAM Identity Center SCIM access token | — |
+| `--aws-scim-access-token`, `-t` | AWS IAM Identity Center SCIM access token. Visible in the process list and shell history: prefer `IDPSCIM_AWS_SCIM_ACCESS_TOKEN` or Secrets Manager. Never printed: logs show `[REDACTED]`. | — |
 
 ### AWS Filter Flags
 
@@ -121,7 +127,7 @@ Use the `gws` command group to inspect Google Workspace objects with the same cr
 
 | Flag | Purpose | Default |
 | --- | --- | --- |
-| `--gws-service-account-file`, `-s` | Path to the Google Workspace service account JSON. Keep it outside the repository. | `credentials.json` |
+| `--gws-service-account-file`, `-s` | Path to the Google Workspace service account JSON key file. Keep it outside the repository. A key's content passed here is refused, with an error that does not repeat it. | `credentials.json` |
 | `--gws-user-email`, `-u` | Delegated Google Workspace user email | — |
 
 ### Available Google Workspace Subcommands

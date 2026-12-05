@@ -295,6 +295,22 @@ idpscim --debug ...
 # debug logs every group and user.
 ```
 
+From v0.46.0, debug output never contains the SCIM access token or the service-account key: they
+show as `[REDACTED]`, and the logged configuration says only `aws_scim_access_token_set=true`. It does
+still contain user and group data from your directory, so keep it short-lived and restrict who can
+read the log group.
+
+**Ran debug logging before v0.46.0?** Those versions logged both credentials at debug level. Rotate
+the SCIM access token and the service-account key, and delete the affected log streams. This
+CloudWatch Logs Insights query over the function's log group lists them; it matches nothing v0.46.0
+writes:
+
+```text
+fields @timestamp, @logStream
+| filter @message like /viper config|service account file: open \{/
+| stats count(*) by @logStream
+```
+
 ---
 
 ## ⬆️ Upgrading and rolling back

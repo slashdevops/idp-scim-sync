@@ -4,12 +4,12 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
-	"os"
 
 	"github.com/spf13/cobra"
 	admin "google.golang.org/api/admin/directory/v1"
 
 	"github.com/slashdevops/idp-scim-sync/internal/config"
+	"github.com/slashdevops/idp-scim-sync/internal/setup"
 	"github.com/slashdevops/idp-scim-sync/internal/version"
 	"github.com/slashdevops/idp-scim-sync/pkg/google"
 )
@@ -113,7 +113,7 @@ func init() {
 }
 
 func getGWSDirectoryService(ctx context.Context) (*google.DirectoryService, error) {
-	gCreds, err := os.ReadFile(cfg.GWSServiceAccountFile)
+	gCreds, err := setup.ReadServiceAccountFile(cfg.GWSServiceAccountFile)
 	if err != nil {
 		return nil, fmt.Errorf("error reading the credentials: %w", err)
 	}
@@ -126,7 +126,7 @@ func getGWSDirectoryService(ctx context.Context) (*google.DirectoryService, erro
 
 	gServiceConfig := google.DirectoryServiceConfig{
 		UserEmail:      cfg.GWSUserEmail,
-		ServiceAccount: gCreds,
+		ServiceAccount: []byte(gCreds.Reveal()),
 		Scopes:         gScopes,
 		Client:         newGWSHTTPClient(),
 		UserAgent:      fmt.Sprintf("idp-scim-sync/%s", version.Version),
@@ -145,7 +145,7 @@ func getGWSDirectoryService(ctx context.Context) (*google.DirectoryService, erro
 	return gDirService, nil
 }
 
-func execGWSGroupsList(_ *cobra.Command, _ []string) error {
+func execGWSGroupsList(cmd *cobra.Command, _ []string) error {
 	ctx, cancel := context.WithTimeout(context.Background(), reqTimeout)
 	defer cancel()
 
@@ -160,10 +160,10 @@ func execGWSGroupsList(_ *cobra.Command, _ []string) error {
 	}
 	slog.Info("groups found", "groups", len(gGroups))
 
-	return show(outFormat, gGroups)
+	return show(cmd.OutOrStdout(), outFormat, gGroups)
 }
 
-func execGWSUsersList(_ *cobra.Command, _ []string) error {
+func execGWSUsersList(cmd *cobra.Command, _ []string) error {
 	ctx, cancel := context.WithTimeout(context.Background(), reqTimeout)
 	defer cancel()
 
@@ -178,7 +178,7 @@ func execGWSUsersList(_ *cobra.Command, _ []string) error {
 	}
 	slog.Info("users found", "users", len(gUsers))
 
-	return show(outFormat, gUsers)
+	return show(cmd.OutOrStdout(), outFormat, gUsers)
 }
 
 type gwsGroupMembers struct {
@@ -186,7 +186,7 @@ type gwsGroupMembers struct {
 	Members []*admin.Member
 }
 
-func execGWSGroupsMembersList(_ *cobra.Command, _ []string) error {
+func execGWSGroupsMembersList(cmd *cobra.Command, _ []string) error {
 	ctx, cancel := context.WithTimeout(context.Background(), reqTimeout)
 	defer cancel()
 
@@ -213,5 +213,5 @@ func execGWSGroupsMembersList(_ *cobra.Command, _ []string) error {
 		})
 	}
 
-	return show(outFormat, gMembers)
+	return show(cmd.OutOrStdout(), outFormat, gMembers)
 }

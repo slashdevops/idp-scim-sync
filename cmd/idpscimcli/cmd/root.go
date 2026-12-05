@@ -2,6 +2,8 @@
 package cmd
 
 import (
+	"io"
+	"log"
 	"log/slog"
 	"net/http"
 	"os"
@@ -12,6 +14,8 @@ import (
 	"github.com/slashdevops/httpx"
 	"github.com/spf13/cobra"
 	"github.com/spf13/viper"
+
+	"github.com/slashdevops/secret"
 
 	"github.com/slashdevops/idp-scim-sync/internal/config"
 	"github.com/slashdevops/idp-scim-sync/internal/setup"
@@ -25,19 +29,59 @@ var (
 	outFormat  string
 )
 
+// stdout and stderr are the only way this program writes to the process's
+// standard streams. Each removes every registered credential, so nothing the
+// program prints, logs or returns can carry one.
+var (
+	stdout = secret.NewWriter(os.Stdout) //nolint:forbidigo // the one sanctioned use: wrapped in a secret.Writer
+	stderr = secret.NewWriter(os.Stderr) //nolint:forbidigo // the one sanctioned use: wrapped in a secret.Writer
+)
+
 // commands root
 var rootCmd = &cobra.Command{
-	Use:     "idpscimcli",
-	Version: version.Version,
-	Short:   "Check your AWS Single Sign-On (SSO) / Google Workspace Groups/Users",
+	// execute logs the error through slog and prints usage to stderr, so
+	// cobra must print neither.
+	SilenceErrors: true,
+	SilenceUsage:  true,
+	Use:           "idpscimcli",
+	Version:       version.Version,
+	Short:         "Check your AWS Single Sign-On (SSO) / Google Workspace Groups/Users",
 	Long: `
 This is a Command-Line Interfaced (CLI) to help you validate and check your source and target Single Sign-On endpoints.
 Check your AWS Single Sign-On (SSO) / Google Workspace Groups users and groups and validate your filters over Google Workspace users and groups.`,
 }
 
-// Execute validates the configuration and executes the command
+// Execute validates the configuration and executes the command.
+//
+// Every output path goes through a secret.Writer before anything can be
+// written: the log package, the default slog logger used until the
+// configured one is installed, and cobra's usage, error and command output.
 func Execute() {
-	cobra.CheckErr(rootCmd.Execute())
+	setup.ConfigureRedaction()
+	log.SetOutput(stderr)
+	slog.SetDefault(slog.New(slog.NewTextHandler(stderr, nil)))
+	rootCmd.SetOut(stdout)
+	rootCmd.SetErr(stderr)
+
+	if err := execute("command failed"); err != nil {
+		os.Exit(1)
+	}
+}
+
+// execute runs the command tree and reports a failure on stderr, where cobra
+// always reported it: one log record in the configured format, then usage.
+//
+// cobra would print usage on error to the command's out writer, which is
+// stdout once SetOut is called. SilenceUsage stops that, and usage is printed
+// here instead.
+func execute(msg string) error {
+	cmd, err := rootCmd.ExecuteC()
+	if err != nil {
+		slog.New(setup.Handler(stderr, cfg.LogLevel, cfg.LogFormat)).Error(msg, "error", err)
+		_, _ = io.WriteString(stderr, cmd.UsageString()+"\n")
+	}
+
+	return err
 }
 
 func init() {
@@ -78,11 +122,17 @@ func initConfig() {
 	}
 
 	home, err := os.UserHomeDir()
-	cobra.CheckErr(err)
+	if err != nil {
+		slog.Error("cannot get user home directory", "error", err)
+		os.Exit(1)
+	}
 	viper.AddConfigPath(home)
 
 	currentDir, err := os.Getwd()
-	cobra.CheckErr(err)
+	if err != nil {
+		slog.Error("cannot get current directory", "error", err)
+		os.Exit(1)
+	}
 	viper.AddConfigPath(currentDir)
 
 	fileDir := filepath.Dir(cfg.ConfigFile)
@@ -102,9 +152,14 @@ func initConfig() {
 		slog.Info("using config file", "file", viper.ConfigFileUsed())
 	}
 
-	if err := viper.Unmarshal(&cfg); err != nil {
+	if err := viper.Unmarshal(&cfg, viper.DecodeHook(config.DecodeHook())); err != nil {
 		slog.Error("cannot unmarshal config", "error", err)
 		os.Exit(1)
+	}
+
+	// A key pasted where its path belongs is a credential from this moment.
+	if config.LooksLikeServiceAccountJSON(cfg.GWSServiceAccountFile) {
+		secret.Register(cfg.GWSServiceAccountFile)
 	}
 
 	if cfg.Debug {
@@ -114,7 +169,7 @@ func initConfig() {
 	// Configure the logger once the config is parsed, so level and format are
 	// known. setup.Logger is shared with idpscim so the two binaries cannot
 	// drift apart in log behaviour.
-	setup.Logger(cfg.LogLevel, cfg.LogFormat)
+	setup.Logger(stdout, cfg.LogLevel, cfg.LogFormat)
 }
 
 // newSCIMHTTPClient creates an HTTP client configured for AWS SCIM API calls

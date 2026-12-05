@@ -44,7 +44,7 @@ Use `--log-format json` in Lambda so CloudWatch Logs Insights can query the stru
 
 | Flag | Purpose | Default |
 | --- | --- | --- |
-| `--gws-service-account-file`, `-s` | Path to the Google Workspace service account JSON. In Lambda this holds the JSON *content*, resolved from Secrets Manager, not a path. | `credentials.json` |
+| `--gws-service-account-file`, `-s` | Path to the Google Workspace service account JSON key file. A key's content passed here is refused, with an error that does not repeat it. With Secrets Manager (always in Lambda), the key comes from the secret named by `-o` instead. | `credentials.json` |
 | `--gws-user-email`, `-u` | Delegated Google Workspace user email | — |
 | `--gws-groups-filter`, `-q` | One or more filters that restrict which groups are synchronized. Repeatable. | `[""]` (all groups) |
 | `--gws-service-account-file-secret-name`, `-o` | Secret name used when resolving the service account JSON from AWS Secrets Manager | `IDPSCIM_GWSServiceAccountFile` |
@@ -55,12 +55,12 @@ Use `--log-format json` in Lambda so CloudWatch Logs Insights can query the stru
 | Flag | Purpose | Default |
 | --- | --- | --- |
 | `--aws-scim-endpoint`, `-e` | AWS IAM Identity Center SCIM endpoint | — |
-| `--aws-scim-access-token`, `-t` | AWS IAM Identity Center SCIM access token | — |
+| `--aws-scim-access-token`, `-t` | AWS IAM Identity Center SCIM access token. Visible in the process list and shell history: prefer `IDPSCIM_AWS_SCIM_ACCESS_TOKEN` or Secrets Manager. Never printed: logs show `[REDACTED]`. | — |
 | `--aws-scim-endpoint-secret-name`, `-n` | Secret name used when resolving the SCIM endpoint from AWS Secrets Manager | `IDPSCIM_SCIMEndpoint` |
 | `--aws-scim-access-token-secret-name`, `-j` | Secret name used when resolving the SCIM token from AWS Secrets Manager | `IDPSCIM_SCIMAccessToken` |
 | `--aws-s3-bucket-name`, `-b` | S3 bucket used to store the sync state | — |
 | `--aws-s3-bucket-key`, `-k` | S3 object key used for the sync state. The AWS SAM template overrides this to `data/state.json`. | `state.json` |
-| `--use-secrets-manager`, `-g` | Load credential values from AWS Secrets Manager | `false` |
+| `--use-secrets-manager`, `-g` | Load credential values from AWS Secrets Manager. The service-account secret holds the key's JSON; a value that is not JSON is taken as a path to the key file. | `false` |
 
 ### Sync Behavior
 
@@ -73,6 +73,12 @@ Valid `--sync-user-fields` values: `phoneNumbers`, `addresses`, `title`, `prefer
 `locale`, `timezone`, `nickName`, `profileURL`, `userType`, `enterpriseData`. Narrowing the set also
 narrows what is requested from the Google API. Changing it changes user hashes, so the next run
 updates every user once.
+
+## Errors
+
+A failed run ends with one log record on stderr, in the configured format, followed by the
+command's usage, and exits with status 1. Credentials never appear in it: they show as
+`[REDACTED]`.
 
 ## Example Local Run
 

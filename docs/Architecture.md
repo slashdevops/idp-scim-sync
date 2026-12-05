@@ -17,6 +17,7 @@ How `idp-scim-sync` is built and why. For *using* it see the
 - [Inferring SCIM group membership](#-inferring-scim-group-membership)
 - [Concurrency](#-concurrency)
 - [Failure modes](#-failure-modes)
+- [Credential handling and output redaction](#-credential-handling-and-output-redaction)
 
 ---
 
@@ -411,6 +412,90 @@ goroutine 42 [running] {sync: "users", user: "zoe@example.com"}:
 > the `pprof.Do` version easy to verify incorrectly.
 > `TestGetUsersByGroupsMembers_labelsGoroutinesForTracebacks` guards against the
 > substitution. Opt out at runtime with `GODEBUG=tracebacklabels=0`.
+
+## 🔑 Credential handling and output redaction
+
+The programs hold two credentials: the AWS SSO SCIM access token and the Google Workspace
+service-account key. Neither may reach any output — logs, errors, command output or the Lambda
+error payload — at any log level. Four layers make that hold without depending on each log call
+being written carefully.
+
+```mermaid
+flowchart LR
+    subgraph sources["Where credentials enter"]
+        FLAG["--aws-scim-access-token<br/>(pflag.Value)"]
+        ENV["env var / config file<br/>(viper decode hook)"]
+        FILE["key file, read<br/>from its path"]
+        SM["AWS Secrets Manager"]
+    end
+
+    SS["secret.String<br/>never renders its value"]
+    REG[("registry<br/>value, escaped and quoted forms,<br/>private-key lines")]
+
+    sources --> SS
+    SS -- "registers on creation" --> REG
+
+    SS -- "Reveal(), allow-listed sites only" --> SINKS["SCIM Authorization header<br/>Google credentials"]
+
+    subgraph outputs["Every output path"]
+        SLOG["slog records"]
+        LOGPKG["log package<br/>(Lambda runtime client)"]
+        COBRA["cobra usage and errors"]
+        CMDOUT["idpscimcli command output"]
+    end
+
+    outputs --> W["secret.Writer<br/>replaces registered forms<br/>with [REDACTED]"]
+    REG -.-> W
+    W --> STD["stdout / stderr"]
+
+    LERR["error returned to Lambda"] --> SCRUB["secret.ScrubError"] --> API["Lambda Runtime API"]
+    REG -.-> SCRUB
+```
+
+1. **A type that cannot be printed** (`secret.String`, from
+   [`github.com/slashdevops/secret`](https://github.com/slashdevops/secret), a standard-library-only
+   package this project maintains). Every `fmt` verb, `slog`, JSON,
+   YAML and text marshalling render `[REDACTED]`, including when the value sits in an unexported
+   field, where `fmt` cannot call methods: the value is held behind a pointer, so reflection prints
+   an address. The value comes out only through `Reveal()`, at the sites listed in
+   `internal/e2e/reveal_sites_test.go`.
+2. **An allow-listed configuration log.** `config.Config` implements `slog.LogValuer` by naming
+   the fields it prints, and reports each credential as `…_set=true`. A field added later is not
+   logged until someone adds it to the list.
+3. **One redacting choke point.** `New`, `Set` and `UnmarshalText` register each value in a
+   process-wide registry, with the forms a log handler or error message may re-encode it into:
+   JSON-escaped, Go-quoted, and for a service-account key each line of the private key and the key
+   ID. `setup.ConfigureRedaction`, which both binaries call first, limits a key's fragments to its
+   `private_key` and `private_key_id` fields, so the project ID and client ID it also holds stay
+   readable wherever they appear. `secret.Writer` wraps stdout and stderr and replaces any of them before the bytes leave the
+   process. Each binary installs its writers before anything can be written: the `log` package, the
+   default `slog` logger, the configured logger and cobra's output. The Lambda handler returns its
+   error through `secret.ScrubError`, which keeps `errors.Is`/`errors.As` working.
+   It is cheap enough to sit on every write: a Bloom prefilter over sampled 8-byte grams lets a
+   clean line through in about 20 ns with no allocation, however many forms are registered, and it
+   cannot miss a match.
+4. **The build enforces it.**
+   * `forbidigo` (type-aware, in `.golangci.yml`) forbids writing around the writers — `fmt.Print*`,
+     `print`/`println`, `os.Stdout`/`os.Stderr`, `log.Print*`, `cobra.CheckErr` — and dumping or
+     wire-logging configuration and requests: `viper.AllSettings`/`Debug`, AWS SDK `ClientLogMode`,
+     httpx `WithLogger`.
+   * `TestRevealCallSites` keeps an exact inventory of `Reveal()` uses, package-level literals and
+     method values included.
+   * `TestCredentialFieldsAreSecretStrings` fails if a credential-like `Config` field is a plain
+     string.
+   * `internal/e2e` builds both binaries and runs them, and the Lambda path against a fake Runtime
+     API, across every credential source, log level and format. It fails if a credential appears in
+     stdout, stderr or the error payload, and also checks that the fakes received the credentials,
+     so it cannot pass by never using them.
+
+**Limits.** A credential introduced elsewhere as a plain `string` is protected only once it is
+registered, so new credentials belong in `secret.String`. A credential re-encoded in a new way
+(for example base64 of the whole token) or appearing only as fragments under 16 characters is not
+matched by the writer; layers 1 and 2 keep it from being printed in the first place. Third-party
+code that writes to `os.Stderr` itself, such as the AWS SDK's default logger, bypasses the writers
+and cannot be linted; the programs never enable that logging, and lint forbids enabling it. Go
+runtime fatal errors write to file descriptor 2 directly; their tracebacks print stack frames, not
+string contents.
 
 ---
 

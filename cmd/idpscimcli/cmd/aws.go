@@ -79,7 +79,7 @@ func init() {
 	awsGroupsCmd.AddCommand(awsGroupsListCmd)
 	awsUsersCmd.AddCommand(awsUsersListCmd)
 
-	awsCmd.PersistentFlags().StringVarP(&cfg.AWSSCIMAccessToken, "aws-scim-access-token", "t", "", "AWS SSO SCIM API Access Token")
+	awsCmd.PersistentFlags().VarP(&cfg.AWSSCIMAccessToken, "aws-scim-access-token", "t", "AWS SSO SCIM API Access Token")
 	awsCmd.PersistentFlags().StringVarP(&cfg.AWSSCIMEndpoint, "aws-scim-endpoint", "e", "", "AWS SSO SCIM API Endpoint")
 
 	awsGroupsListCmd.Flags().StringVarP(&filter, "filter", "q", "", "AWS SSO SCIM API Filter, example: --filter 'displayName eq \"Group Bar\" and id eq \"12324\"'")
@@ -88,7 +88,7 @@ func init() {
 
 // newAWSSCIMService creates an AWS SCIM service with the configured HTTP client.
 func newAWSSCIMService() (*aws.SCIMService, error) {
-	svc, err := aws.NewSCIMService(newSCIMHTTPClient(), cfg.AWSSCIMEndpoint, cfg.AWSSCIMAccessToken)
+	svc, err := aws.NewSCIMService(newSCIMHTTPClient(), cfg.AWSSCIMEndpoint, cfg.AWSSCIMAccessToken.Reveal())
 	if err != nil {
 		return nil, err
 	}
@@ -96,7 +96,7 @@ func newAWSSCIMService() (*aws.SCIMService, error) {
 	return svc, nil
 }
 
-func runAWSServiceConfig(_ *cobra.Command, _ []string) error {
+func runAWSServiceConfig(cmd *cobra.Command, _ []string) error {
 	ctx, cancel := context.WithTimeout(context.Background(), reqTimeout)
 	defer cancel()
 
@@ -110,10 +110,10 @@ func runAWSServiceConfig(_ *cobra.Command, _ []string) error {
 		return err
 	}
 
-	return show(outFormat, result)
+	return show(cmd.OutOrStdout(), outFormat, result)
 }
 
-func runAWSGroupsList(_ *cobra.Command, _ []string) error {
+func runAWSGroupsList(cmd *cobra.Command, _ []string) error {
 	ctx, cancel := context.WithTimeout(context.Background(), reqTimeout)
 	defer cancel()
 
@@ -128,10 +128,10 @@ func runAWSGroupsList(_ *cobra.Command, _ []string) error {
 	}
 	slog.Info("groups found", "groups", result.TotalResults)
 
-	return show(outFormat, result)
+	return show(cmd.OutOrStdout(), outFormat, result)
 }
 
-func runAWSUsersList(_ *cobra.Command, _ []string) error {
+func runAWSUsersList(cmd *cobra.Command, _ []string) error {
 	ctx, cancel := context.WithTimeout(context.Background(), reqTimeout)
 	defer cancel()
 
@@ -146,5 +146,5 @@ func runAWSUsersList(_ *cobra.Command, _ []string) error {
 	}
 	slog.Info("users found", "users", result.TotalResults)
 
-	return show(outFormat, result)
+	return show(cmd.OutOrStdout(), outFormat, result)
 }

@@ -66,6 +66,31 @@ go run golang.org/x/vuln/cmd/govulncheck@latest ./...
 make go-test-coverage
 ```
 
+### Handling credentials
+
+No credential may reach any output, at any log level. The design is in
+[Architecture — Credential handling](Architecture.md#-credential-handling-and-output-redaction);
+in practice:
+
+* **A new credential is a `secret.String`**, never a `string`. `TestCredentialFieldsAreSecretStrings`
+  fails for a `Config` field whose name suggests a credential; a field that only names one (such as
+  `*SecretName`) goes in its `notCredentials` list, with the reason.
+* **Unwrap with `Reveal()` only where the value is used**, as it is passed to an HTTP header or a
+  client library, never to build a log message. A new call site fails `TestRevealCallSites` until
+  you add it to `revealSites` in `internal/e2e/reveal_sites_test.go`, saying why the value cannot
+  reach any output.
+* **A credential handed to a library as a plain value** (bytes, a header) is registered with
+  `secret.Register`, so the writers still catch it.
+* **Write output through the writers.** Log with `slog`; print command output to
+  `cmd.OutOrStdout()`. `golangci-lint` rejects `fmt.Print*`, `os.Stdout`/`os.Stderr`, `log.Print*`,
+  `cobra.CheckErr`, `viper.AllSettings` and request wire logging. A justified exception takes
+  `//nolint:forbidigo // <reason>`.
+* **Run the end-to-end test** after changing configuration, logging or error paths:
+
+  ```bash
+  go test -race ./internal/e2e/   # builds both binaries; skipped with -short
+  ```
+
 ### Updating dependencies
 
 ```bash
