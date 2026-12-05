@@ -2,6 +2,30 @@
 
 This document tracks notable changes, new features, and bug fixes across releases.
 
+## v0.46.1
+
+### Container images for the credential fix, and a release that stays a draft until complete (targeting `v0.46.1`, patch)
+
+**v0.46.0 published no container images.** GitHub's `ubuntu-latest` runner moved to Ubuntu 26.04,
+which no longer has the `qemu-user-static` package, so the image job failed while installing its
+tools. The binaries, the AWS SAM application and the provenance of v0.46.0 were published. **If
+you run the container images, use v0.46.1**: it is the first image release with the fix for
+[GHSA-5w7p-3h59-m3x5](https://github.com/slashdevops/idp-scim-sync/security/advisories/GHSA-5w7p-3h59-m3x5).
+The program itself does not change from v0.46.0.
+
+* **Cross-architecture builds on Ubuntu 26.04.** The workflow installs `qemu-user-binfmt`, which
+  registers the now statically linked `qemu-user` with the fix-binary flag that container builds
+  need, and checks the arm64 handler before building.
+* **The GitHub release is created as a draft**, and a final job publishes it and marks it latest only
+  after the container images, the SLSA provenance and the AWS SAM publish have all succeeded. A
+  failed job now leaves a draft instead of a public release with missing parts. See
+  [Release.md](Release.md).
+* **Runners are pinned to `ubuntu-26.04`** instead of `ubuntu-latest`, so the next image change is a
+  deliberate edit, not a surprise during a release.
+* **Actions updated** to their latest releases, pinned by commit SHA:
+  `aws-actions/configure-aws-credentials` v6.3.2 and `softprops/action-gh-release` v3.0.5. All other
+  actions were already on their latest release.
+
 ## v0.46.0
 
 ### 🔒 Security: credentials could reach the logs (`v0.46.0`, minor)

@@ -15,7 +15,7 @@ permissions:
 jobs:
   test:
     name: Test
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-26.04
     permissions:
       contents: read
     steps:
@@ -38,7 +38,7 @@ jobs:
   build:
     name: Build Distribution
     needs: test
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-26.04
     permissions:
       contents: read
     outputs:
@@ -90,10 +90,13 @@ jobs:
       id-token: write
     uses: ./.github/workflows/container-image.yml
 
+  # The release is created as a draft and published by publish-github-release
+  # only after every other job has succeeded, so a failed job never leaves a
+  # public release with missing container images, provenance or SAM version.
   create-github-release:
-    name: Create Github Release
+    name: Create Github Release (draft)
     needs: build
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-26.04
     permissions:
       contents: write
     steps:
@@ -105,14 +108,13 @@ jobs:
 
       - name: Create Release
         id: create-github-release
-        uses: softprops/action-gh-release@8a0cd651e5b2365bd640854a3fa5dfc70e4875f3  # v3.0.4
+        uses: softprops/action-gh-release@88b783939ccdbabad21b9a37510aed7fad5f2e60  # v3.0.5
         with:
           tag_name: ${{ github.ref_name }}
           name: ${{ github.ref_name }}
-          draft: false
+          draft: true
           prerelease: false
           generate_release_notes: true
-          make_latest: true
           token: ${{ secrets.GITHUB_TOKEN }}
           files: |
             dist/assets/**
@@ -131,6 +133,10 @@ jobs:
     with:
       base64-subjects: ${{ needs.build.outputs.hashes }}
       upload-assets: true
+      # Upload to the draft created above. With "true" the generator's
+      # action-gh-release lists releases to find the draft by tag (the
+      # get-by-tag API does not return drafts) instead of creating a new one.
+      draft-release: "true"
 
   aws_sam:
     name: Create and Publish AWS SAM Serverless Application
@@ -143,3 +149,27 @@ jobs:
     secrets:
       AWS_OIDC_ROLE_TO_ASSUME: ${{ secrets.AWS_OIDC_ROLE_TO_ASSUME }}
       SAM_APP_BUCKET: ${{ secrets.SAM_APP_BUCKET }}
+
+  publish-github-release:
+    name: Publish Github Release
+    needs: [create-github-release, container_image, provenance, aws_sam]
+    runs-on: ubuntu-26.04
+    permissions:
+      contents: write
+    steps:
+      - name: Check the draft is complete
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          assets=$(gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json assets --jq '.assets[].name')
+          echo "$assets"
+          echo "$assets" | grep -qx 'multiple.intoto.jsonl'
+          echo "$assets" | grep -q '\.zip$'
+
+      - name: Publish the release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          gh release edit "$TAG" --repo "$GITHUB_REPOSITORY" --draft=false --latest
