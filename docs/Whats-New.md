@@ -25,6 +25,11 @@ The program itself does not change from v0.46.0.
 * **Actions updated** to their latest releases, pinned by commit SHA:
   `aws-actions/configure-aws-credentials` v6.3.2 and `softprops/action-gh-release` v3.0.5. All other
   actions were already on their latest release.
+* **`govulncheck` checks with the project's Go.** `golang/govulncheck-action` defaults its Go version
+  to `stable`, which overrode `go.mod`, so the vulnerability scan ran on the newest Go release
+  instead of the one the binaries are built with.
+* **The AWS SAM job pins Python 3.14**, the version it was already using, instead of whatever the
+  runner image has in `PATH`.
 
 ## v0.46.0
 
