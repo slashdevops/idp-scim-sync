@@ -15,7 +15,9 @@ The project follows the latest Go release line and updates its dependencies on a
 
 | Version | Supported          |
 | ------- | ------------------ |
-| 0.44.x  | :white_check_mark: |
+| 0.46.x  | :white_check_mark: |
+| 0.45.x  | :x:                |
+| 0.44.x  | :x:                |
 | 0.43.x  | :x:                |
 | 0.42.x  | :x:                |
 | 0.32.x  | :x:                |
@@ -24,6 +26,26 @@ The project follows the latest Go release line and updates its dependencies on a
 | 0.2.x   | :x:                |
 | 0.1.x   | :x:                |
 | 0.0.x   | :x:                |
+
+## Security advisories
+
+Published advisories, with the affected versions and what to do, are listed under
+[Security advisories](https://github.com/slashdevops/idp-scim-sync/security/advisories). Each one
+also has an entry in [What's New](docs/Whats-New.md) for the release that fixes it.
+
+## How credentials are handled
+
+The programs handle two credentials: the AWS SSO SCIM access token and the Google Workspace
+service-account key. From v0.46.0:
+
+* both are held in a type that never renders its value, whatever prints or logs it;
+* every byte the programs' own code writes — logs, errors, command output, the Lambda error payload — passes
+  a writer that removes any credential the process holds, in any encoding a log handler applies;
+* lint rules and tests make bypassing either a build failure.
+
+[docs/Architecture.md](docs/Architecture.md#-credential-handling-and-output-redaction) describes the
+design and its limits. Debug logging is credential-safe, but it still records user and group data
+from your directory, so keep it short-lived.
 
 ## Reporting a Vulnerability
 

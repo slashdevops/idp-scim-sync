@@ -4,26 +4,40 @@ package cmd
 import (
 	"context"
 	"fmt"
+	"io"
+	"log"
 	"log/slog"
 	"os"
 	"time"
 
 	"github.com/aws/aws-lambda-go/lambda"
 	"github.com/spf13/cobra"
-	"github.com/spf13/viper"
 
 	"github.com/slashdevops/idp-scim-sync/internal/config"
+	"github.com/slashdevops/idp-scim-sync/internal/secret"
 	"github.com/slashdevops/idp-scim-sync/internal/setup"
 	"github.com/slashdevops/idp-scim-sync/internal/version"
 )
 
 var cfg config.Config
 
+// stdout and stderr are the only way this program writes to the process's
+// standard streams. Each removes every registered credential, so nothing the
+// program prints, logs or returns can carry one.
+var (
+	stdout = secret.NewWriter(os.Stdout) //nolint:forbidigo // the one sanctioned use: wrapped in a secret.Writer
+	stderr = secret.NewWriter(os.Stderr) //nolint:forbidigo // the one sanctioned use: wrapped in a secret.Writer
+)
+
 // rootCmd represents the base command when called without any subcommands
 var rootCmd = &cobra.Command{
-	Use:     "idpscim",
-	Version: version.Version,
-	Short:   "Sync your AWS Single Sign-On (SSO) with Google Workspace",
+	// execute logs the error through slog and prints usage to stderr, so
+	// cobra must print neither.
+	SilenceErrors: true,
+	SilenceUsage:  true,
+	Use:           "idpscim",
+	Version:       version.Version,
+	Short:         "Sync your AWS Single Sign-On (SSO) with Google Workspace",
 	Long: `
 Sync your Google Workspace Groups and Users to AWS Single Sign-On using
 AWS SSO SCIM API (https://docs.aws.amazon.com/singlesignon/latest/developerguide/what-is-scim.html).`,
@@ -34,11 +48,44 @@ AWS SSO SCIM API (https://docs.aws.amazon.com/singlesignon/latest/developerguide
 
 // Execute adds all child commands to the root command and sets flags appropriately.
 // This is called by main.main(). It only needs to happen once to the rootCmd.
+//
+// Every output path goes through a secret.Writer before anything can be
+// written: the log package (which the Lambda runtime client uses to log a
+// failed invocation), the default slog logger used until the configured one is
+// installed, and cobra's usage and error output.
 func Execute() {
+	log.SetOutput(stderr)
+	slog.SetDefault(slog.New(slog.NewTextHandler(stderr, nil)))
+	rootCmd.SetOut(stdout)
+	rootCmd.SetErr(stderr)
+
 	if cfg.IsLambda {
-		lambda.Start(rootCmd.Execute)
+		// The error is returned to the Lambda Runtime API, which stores it in
+		// the invocation result and logs it; it never passes through a Writer.
+		lambda.Start(func() error {
+			return secret.ScrubError(execute("sync failed"))
+		})
 	}
-	cobra.CheckErr(rootCmd.Execute())
+
+	if err := execute("sync failed"); err != nil {
+		os.Exit(1)
+	}
+}
+
+// execute runs the command tree and reports a failure on stderr, where cobra
+// always reported it: one log record in the configured format, then usage.
+//
+// cobra would print usage on error to the command's out writer, which is
+// stdout once SetOut is called. SilenceUsage stops that, and usage is printed
+// here instead.
+func execute(msg string) error {
+	cmd, err := rootCmd.ExecuteC()
+	if err != nil {
+		slog.New(setup.Handler(stderr, cfg.LogLevel, cfg.LogFormat)).Error(msg, "error", err)
+		_, _ = io.WriteString(stderr, cmd.UsageString()+"\n")
+	}
+
+	return err
 }
 
 func init() {
@@ -50,7 +97,7 @@ func init() {
 			slog.Error("cannot setup configuration", "error", err)
 			os.Exit(1)
 		}
-		setup.Logger(cfg.LogLevel, cfg.LogFormat)
+		setup.Logger(stdout, cfg.LogLevel, cfg.LogFormat)
 
 		if cfg.IsLambda || cfg.UseSecretsManager {
 			// OnInitialize runs inside cobra's execute(), by which point the
@@ -72,7 +119,7 @@ func init() {
 	rootCmd.PersistentFlags().BoolVarP(&cfg.Debug, "debug", "d", config.DefaultDebug, "fast way to set the log-level to debug")
 	rootCmd.PersistentFlags().StringVarP(&cfg.LogFormat, "log-format", "f", config.DefaultLogFormat, "set the log format")
 	rootCmd.PersistentFlags().StringVarP(&cfg.LogLevel, "log-level", "l", config.DefaultLogLevel, "set the log level [debug|info|warn|error]; fatal and panic are accepted as aliases for error")
-	rootCmd.PersistentFlags().StringVarP(&cfg.AWSSCIMAccessToken, "aws-scim-access-token", "t", "", "AWS SSO SCIM API Access Token")
+	rootCmd.PersistentFlags().VarP(&cfg.AWSSCIMAccessToken, "aws-scim-access-token", "t", "AWS SSO SCIM API Access Token")
 	rootCmd.PersistentFlags().StringVarP(&cfg.AWSSCIMAccessTokenSecretName, "aws-scim-access-token-secret-name", "j", config.DefaultAWSSCIMAccessTokenSecretName, "AWS Secrets Manager secret name for AWS SSO SCIM API Access Token")
 	rootCmd.PersistentFlags().StringVarP(&cfg.AWSSCIMEndpoint, "aws-scim-endpoint", "e", "", "AWS SSO SCIM API Endpoint")
 	rootCmd.PersistentFlags().StringVarP(&cfg.AWSSCIMEndpointSecretName, "aws-scim-endpoint-secret-name", "n", config.DefaultAWSSCIMEndpointSecretName, "AWS Secrets Manager secret name for AWS SSO SCIM API Endpoint")
@@ -89,8 +136,6 @@ func init() {
 }
 
 func run(ctx context.Context) error {
-	slog.Debug("viper config", "config", viper.AllSettings())
-
 	if cfg.SyncMethod != "groups" {
 		return fmt.Errorf("unknown sync method: %s, only 'groups' are implemented", cfg.SyncMethod)
 	}
@@ -103,6 +148,8 @@ func run(ctx context.Context) error {
 		return fmt.Errorf("cannot create sync service: %w", err)
 	}
 
+	// Config implements slog.LogValuer with an allow-list, so this logs no
+	// credential whatever fields are added later.
 	slog.Debug("app config", "config", cfg)
 
 	if err := ss.SyncGroupsAndTheirMembers(ctx); err != nil {

@@ -4,6 +4,87 @@ This document tracks notable changes, new features, and bug fixes across release
 
 ## Unreleased
 
+### 🔒 Security: credentials could reach the logs (targeting `v0.46.0`, minor)
+
+> [!IMPORTANT]
+> **If you ever ran `idpscim` with debug logging** (`--debug`, `--log-level debug`, or
+> `IDPSCIM_LOG_LEVEL=debug` in the Lambda function), its logs may hold your **AWS SSO SCIM access
+> token** and, in Lambda, your **Google Workspace service-account key**. Upgrade to v0.46.0,
+> **rotate both credentials**, and delete the affected log streams. See *What to do* below.
+>
+> Reported privately by **Rathnadeepan (HotWater) / HotWater-015** — thank you.
+> <!-- GHSA link added at publication -->
+
+#### What leaked, and when
+
+* **At debug level, v0.30.0 through v0.45.1:** `idpscim` logged its whole configuration (`app config`)
+  and every viper setting (`viper config`). The configuration carried the SCIM access token, and in
+  Lambda the service-account key fetched from AWS Secrets Manager, private key included. Earlier
+  releases logged the same values at trace level.
+* **At the default level, CLI with `--use-secrets-manager`:** the key fetched from Secrets Manager
+  was used as a *file path*, so the run failed with an error that printed the whole key
+  (`cannot read google workspace service account file: open {"type":"service_account",…`).
+* At info level and above, the Lambda function logged neither.
+
+#### What to do
+
+1. Upgrade to v0.46.0.
+2. If any affected log could hold a credential, **rotate the SCIM access token** (IAM Identity
+   Center → Settings → Automatic provisioning) and **the service-account key** (Google Cloud console →
+   the service account → Keys), and update the secrets in AWS Secrets Manager.
+3. Find and delete the affected log streams. For the Lambda function, this CloudWatch Logs Insights
+   query over its log group lists them. It matches the configuration dump every affected version
+   wrote at debug (trace before v0.30.0) and the Secrets Manager CLI error, and nothing v0.46.0
+   writes, so a stream flagged by it predates the upgrade:
+
+   ```text
+   fields @timestamp, @logStream
+   | filter @message like /viper config|service account file: open \{/
+   | stats count(*) by @logStream
+   ```
+
+   Also check anywhere else the output went: CI logs, terminal recordings, log shippers.
+4. Until you upgrade, do not run at debug level, and restrict who can read the log group.
+
+#### What changed: credentials can no longer reach any output
+
+The fix removes the two debug dumps, then makes a repeat structurally impossible:
+
+* **Credentials are a type that cannot be printed.** The SCIM access token and the service-account
+  key are held as `secret.String` from the moment they are read — from a flag, an environment
+  variable, the config file, a key file or Secrets Manager. Every `fmt` verb, `slog`, JSON and YAML
+  render it as `[REDACTED]`.
+* **The configuration is logged through an allow-list.** The `app config` debug line remains,
+  showing `aws_scim_access_token_set=true` and `gws_service_account_set=true` instead of the values.
+* **Every byte the programs write passes a redacting writer.** Log records, cobra's usage and error output,
+  the `log` package (which the Lambda runtime client uses to log a failed invocation), `idpscimcli`'s
+  command output and the error returned to the Lambda Runtime API all go through it. It removes every
+  registered credential, including its JSON-escaped and quoted forms and each line of the private key.
+  A clean log line costs about 20 ns and no allocation.
+* **The build enforces it.** Lint rules forbid writing around the redacting writer (direct
+  `fmt.Print`, `os.Stdout`/`os.Stderr`, `log.Print`, `cobra.CheckErr`, `viper.AllSettings`, AWS SDK
+  and HTTP client wire logging). A test keeps an exact inventory of the few places a credential is
+  unwrapped to be used, and another fails if a credential is added to the configuration as a plain
+  string. An end-to-end test runs both binaries, and the Lambda path against a fake Runtime API,
+  across every credential source, log level and format, and fails if a credential appears anywhere
+  in their output.
+
+Sync results, the state file and its hashes are unaffected (`internal/model/golden_hash_test.go`
+passes unchanged), and so are the AWS and Google API calls made.
+
+#### Behaviour changes you may notice
+
+* **CLI with `--use-secrets-manager` now works.** The Secrets Manager value is used as the key itself.
+  If it is not JSON it is still taken as a path to the key file, so a secret that stored a path keeps
+  working. In Lambda the value is always the key, as before.
+* **Errors are a log record.** A failed run now ends with one log record on stderr (`sync failed`
+  or `command failed`, in your log format) instead of cobra's plain `Error: …` line, which was printed
+  twice. Usage still follows it on stderr, and the exit status is still 1.
+* **A key passed where its path belongs is refused** with an error that does not repeat it:
+  `--gws-service-account-file` takes a path, never the key's content.
+* **`--aws-scim-access-token` on the command line** is visible to other users in the process list and
+  is kept in your shell history. Prefer `IDPSCIM_AWS_SCIM_ACCESS_TOKEN` or AWS Secrets Manager.
+
 ### Go 1.27.2 and a dependency refresh that clears five HTTP/2 advisories (targeting `v0.46.0`, minor)
 
 Maintenance only: no code changed, and sync results, the state file and its hashes are unaffected

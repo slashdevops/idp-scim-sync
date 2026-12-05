@@ -26,6 +26,12 @@ Keep your [AWS IAM Identity Center](https://aws.amazon.com/iam/identity-center/)
 
 For a detailed list of new features, improvements, and bug fixes in each release, see the [What's New](docs/Whats-New.md) page.
 
+> [!IMPORTANT]
+> **v0.46.0 fixes a security issue:** with debug logging, earlier versions could write the AWS SSO SCIM
+> access token and the Google Workspace service-account key to their logs. If you ever ran with debug
+> logging, upgrade, rotate both credentials and delete the affected logs. See
+> [What's New](docs/Whats-New.md) and [SECURITY.md](SECURITY.md).
+
 ## ⚡ Quick Start
 
 The fastest path to a working sync:
@@ -164,6 +170,14 @@ You will need to configure credentials for both Google Workspace and AWS.
 
 * **AWS SSO SCIM API Credentials**
   * Configure these credentials in the [AWS IAM Identity Center](https://aws.amazon.com/iam/identity-center/) service by following the [Automatic provisioning guide](https://docs.aws.amazon.com/singlesignon/latest/userguide/provision-automatically.html).
+
+* **How the programs handle them**
+  * Neither program prints a credential, at any log level, in any output: logs, errors, command
+    output or the Lambda error payload. They show `[REDACTED]`, or `aws_scim_access_token_set=true`
+    in the logged configuration. See [Credential handling](docs/Architecture.md#-credential-handling-and-output-redaction).
+  * Prefer AWS Secrets Manager (`--use-secrets-manager`) or the `IDPSCIM_AWS_SCIM_ACCESS_TOKEN`
+    environment variable to the `--aws-scim-access-token` flag: a command-line argument is visible to
+    other users in the process list and stays in your shell history.
 
 ## 🛠️ Usage
 

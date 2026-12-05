@@ -66,6 +66,14 @@ one is how you cause a silent production incident.
    interfaces it declares.
 8. **A `buildUser` that returns `nil` means "reject this record".** Callers must skip and warn, never
    store the `nil`.
+9. **Credentials never reach any output.** The SCIM access token and the service-account key are
+   `secret.String` (`internal/secret`) from the moment they are read; never copy one into a `string`
+   field. Call `Reveal()` only at the sites listed in `internal/secret/reveal_sites_test.go`. All
+   output goes through the `secret.Writer`s installed in `cmd/*/cmd/root.go`: log with `slog`, print
+   command output to `cmd.OutOrStdout()`, and never use `fmt.Print*`, `os.Stdout`/`os.Stderr`,
+   `cobra.CheckErr`, `viper.AllSettings`, or AWS SDK / httpx request logging (`golangci-lint`
+   enforces this). `internal/e2e` must stay green. See
+   [docs/Architecture.md](../docs/Architecture.md#-credential-handling-and-output-redaction).
 
 ## Code style
 
@@ -85,7 +93,8 @@ Specifically, in this repo:
   Fan-outs must cancel siblings on first error.
 - `context.Context` flows down from `cmd/`. `context.Background()` belongs only at the entrypoint.
 - Structured `slog` with key/value pairs, never preformatted message strings.
-- **Never log secrets, bearer tokens, or the service-account JSON.**
+- **Never log secrets, bearer tokens, or the service-account JSON.** Invariant 9 makes this
+  structural; don't work around it.
 - Prefer `slices`/`maps` over `sort.Slice` and manual loops. Use `SortStableFunc` when the sort key
   isn't unique and the result feeds a hash.
 - Exported identifiers need doc comments. Every package keeps a `docs.go` with a package comment.

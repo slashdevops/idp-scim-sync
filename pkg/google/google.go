@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"net/http"
 	"runtime/pprof"
@@ -18,6 +19,7 @@ import (
 	"google.golang.org/api/option"
 
 	"github.com/slashdevops/idp-scim-sync/internal/model"
+	"github.com/slashdevops/idp-scim-sync/internal/secret"
 )
 
 const (
@@ -80,6 +82,47 @@ type DirectoryServiceConfig struct {
 	Scopes         []string
 }
 
+// LogValue implements slog.LogValuer. It logs whether a service-account key
+// is set, never the key itself.
+func (c DirectoryServiceConfig) LogValue() slog.Value {
+	return slog.GroupValue(
+		slog.String("user_email", c.UserEmail),
+		slog.String("user_agent", c.UserAgent),
+		slog.Any("scopes", c.Scopes),
+		slog.Bool("service_account_set", len(c.ServiceAccount) > 0),
+	)
+}
+
+// String implements fmt.Stringer without the service-account key.
+func (c DirectoryServiceConfig) String() string {
+	return fmt.Sprintf("{UserEmail:%s UserAgent:%s Scopes:%v ServiceAccount:%s}",
+		c.UserEmail, c.UserAgent, c.Scopes, redactedIfSet(c.ServiceAccount))
+}
+
+// GoString implements fmt.GoStringer without the service-account key.
+func (c DirectoryServiceConfig) GoString() string {
+	return "google.DirectoryServiceConfig" + c.String()
+}
+
+// Format implements fmt.Formatter, so no verb, %x included, prints the
+// service-account key.
+func (c DirectoryServiceConfig) Format(f fmt.State, verb rune) {
+	if verb == 'v' && f.Flag('#') {
+		_, _ = io.WriteString(f, c.GoString())
+		return
+	}
+
+	_, _ = io.WriteString(f, c.String())
+}
+
+func redactedIfSet(b []byte) string {
+	if len(b) == 0 {
+		return ""
+	}
+
+	return secret.Redacted
+}
+
 // NewService create a Google Directory Service.
 // References:
 // - https://pkg.go.dev/google.golang.org/api/admin/directory/v1
@@ -99,6 +142,10 @@ func NewService(ctx context.Context, config DirectoryServiceConfig) (*admin.Serv
 	if config.ServiceAccount == nil {
 		return nil, ErrServiceAccountNil
 	}
+
+	// Register the key, so no secret.Writer lets it through, whatever a
+	// caller or a library does with it from here on.
+	secret.Register(string(config.ServiceAccount))
 
 	if len(config.Scopes) == 0 {
 		return nil, ErrGoogleClientScopeNil

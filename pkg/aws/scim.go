@@ -12,6 +12,8 @@ import (
 	"net/url"
 	"path"
 	"strings"
+
+	"github.com/slashdevops/idp-scim-sync/internal/secret"
 )
 
 // AWS SSO SCIM API
@@ -92,10 +94,13 @@ type HTTPClient interface {
 
 // SCIMService is an AWS SCIM Service.
 type SCIMService struct {
-	httpClient  HTTPClient
-	url         *url.URL
-	UserAgent   string
-	bearerToken string
+	httpClient HTTPClient
+	url        *url.URL
+
+	// authorization is the complete Authorization header value, built once
+	// rather than on every request. As a secret.String it cannot be printed.
+	authorization secret.String
+	UserAgent     string
 }
 
 // NewSCIMService creates a new AWS SCIM Service.
@@ -117,10 +122,14 @@ func NewSCIMService(httpClient HTTPClient, urlStr, token string) (*SCIMService, 
 		return nil, ErrBearerTokenEmpty
 	}
 
+	// Register the token, so no secret.Writer lets it through even when a
+	// caller logs it in some other form.
+	secret.Register(token)
+
 	return &SCIMService{
-		httpClient:  httpClient,
-		url:         u,
-		bearerToken: token,
+		httpClient:    httpClient,
+		url:           u,
+		authorization: secret.New("Bearer " + token),
 	}, nil
 }
 
@@ -164,7 +173,7 @@ func (s *SCIMService) do(ctx context.Context, req *http.Request) (*http.Response
 	}
 
 	// Set bearer token
-	req.Header.Set("Authorization", fmt.Sprintf("Bearer %s", s.bearerToken))
+	req.Header.Set("Authorization", s.authorization.Reveal())
 
 	resp, err := s.httpClient.Do(req)
 	if err != nil {
