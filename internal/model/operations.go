@@ -310,14 +310,16 @@ func membersDataSets(idp, scim []*GroupMembers) (create, equal, remove []*GroupM
 		toC[grpMembers.Group.Name] = make([]*Member, 0)
 		toE[grpMembers.Group.Name] = make([]*Member, 0)
 
-		// count when both side have members == 0
+		// A group with no members in the identity provider is always carried
+		// into the "equal" set, with zero members, whatever the SCIM or state
+		// side holds. The state file is built from created + equal, so leaving
+		// it out means it never reaches the state, and the groups-members hash
+		// compared on the next run never matches the identity provider again
+		// (https://github.com/slashdevops/idp-scim-sync/issues/680). Members to
+		// remove from SCIM are computed independently in the loop over scim.
 		noMembers := 0
-
-		// groups equals both sides without members
-		if _, ok := scimMemberSet[grpMembers.Group.Name]; ok {
-			if len(scimMemberSet[grpMembers.Group.Name]) == 0 && len(idpMemberSet[grpMembers.Group.Name]) == 0 {
-				noMembers++
-			}
+		if len(idpMemberSet[grpMembers.Group.Name]) == 0 {
+			noMembers++
 		}
 
 		// this case is when the groups is not new in scim
