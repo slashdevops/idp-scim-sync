@@ -1,6 +1,8 @@
 package model
 
 import (
+	"slices"
+	"strings"
 	"testing"
 
 	"github.com/google/go-cmp/cmp"
@@ -1747,6 +1749,101 @@ func TestMembersDataSets(t *testing.T) {
 
 			if diff := cmp.Diff(tt.wantDelete, gotDelete, cmpopts.SortSlices(sort)); diff != "" {
 				t.Errorf("membersDataSets() gotDelete (-tt.wantDelete +gotDelete):\n%s", diff)
+			}
+		})
+	}
+}
+
+// TestMembersDataSets_EmptyIdPGroup pins the fix for
+// https://github.com/slashdevops/idp-scim-sync/issues/680: a group with no
+// members in the identity provider must always be carried into the "equal" set,
+// with zero members, whatever the SCIM or state side holds. Otherwise it never
+// reaches the state file, and the groups-members hash never matches again.
+func TestMembersDataSets_EmptyIdPGroup(t *testing.T) {
+	member := func(email, scimID string) *Member {
+		return MemberBuilder().WithIPID("ipid-" + email).WithSCIMID(scimID).WithEmail(email).WithStatus("ACTIVE").Build()
+	}
+	groupMembers := func(name, scimID string, members ...*Member) *GroupMembers {
+		g := GroupBuilder().WithIPID("ipid-" + name).WithSCIMID(scimID).WithName(name).Build()
+		return GroupMembersBuilder().WithGroup(g).WithResources(members).Build()
+	}
+	// summary flattens a data set to "group:email,email" entries, ordered.
+	summary := func(gms []*GroupMembers) []string {
+		out := make([]string, 0, len(gms))
+		for _, gm := range gms {
+			emails := make([]string, 0, len(gm.Resources))
+			for _, m := range gm.Resources {
+				emails = append(emails, m.Email)
+			}
+			slices.Sort(emails)
+			out = append(out, gm.Group.Name+":"+strings.Join(emails, ","))
+		}
+		slices.Sort(out)
+		return out
+	}
+
+	tests := []struct {
+		name       string
+		idp        []*GroupMembers
+		scim       []*GroupMembers
+		wantCreate []string
+		wantEqual  []string
+		wantDelete []string
+	}{
+		{
+			name:      "empty on both sides",
+			idp:       []*GroupMembers{groupMembers("g1", "")},
+			scim:      []*GroupMembers{groupMembers("g1", "scim-g1")},
+			wantEqual: []string{"g1:"},
+		},
+		{
+			name:      "empty in the IdP and absent from SCIM or state",
+			idp:       []*GroupMembers{groupMembers("g1", "")},
+			scim:      []*GroupMembers{},
+			wantEqual: []string{"g1:"},
+		},
+		{
+			name:       "empty in the IdP and still has members in SCIM or state",
+			idp:        []*GroupMembers{groupMembers("g1", "")},
+			scim:       []*GroupMembers{groupMembers("g1", "scim-g1", member("a@example.com", "scim-a"))},
+			wantEqual:  []string{"g1:"},
+			wantDelete: []string{"g1:a@example.com"},
+		},
+		{
+			name: "empty IdP group next to a group with members",
+			idp: []*GroupMembers{
+				groupMembers("g1", "", member("a@example.com", "")),
+				groupMembers("g2", ""),
+			},
+			scim: []*GroupMembers{
+				groupMembers("g1", "scim-g1", member("a@example.com", "scim-a")),
+				groupMembers("g2", "scim-g2", member("b@example.com", "scim-b")),
+			},
+			wantEqual:  []string{"g1:a@example.com", "g2:"},
+			wantDelete: []string{"g2:b@example.com"},
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			gotCreate, gotEqual, gotDelete := membersDataSets(tt.idp, tt.scim)
+
+			if diff := cmp.Diff(append([]string{}, tt.wantCreate...), summary(gotCreate)); diff != "" {
+				t.Errorf("membersDataSets() create (-want +got):\n%s", diff)
+			}
+			if diff := cmp.Diff(append([]string{}, tt.wantEqual...), summary(gotEqual)); diff != "" {
+				t.Errorf("membersDataSets() equal (-want +got):\n%s", diff)
+			}
+			if diff := cmp.Diff(append([]string{}, tt.wantDelete...), summary(gotDelete)); diff != "" {
+				t.Errorf("membersDataSets() delete (-want +got):\n%s", diff)
+			}
+			for _, gm := range gotEqual {
+				if gm.Items != len(gm.Resources) {
+					t.Errorf("membersDataSets() equal %q: Items = %d, want %d", gm.Group.Name, gm.Items, len(gm.Resources))
+				}
+				if gm.HashCode == "" {
+					t.Errorf("membersDataSets() equal %q: HashCode not set", gm.Group.Name)
+				}
 			}
 		})
 	}

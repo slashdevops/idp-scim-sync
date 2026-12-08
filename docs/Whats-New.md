@@ -2,6 +2,39 @@
 
 This document tracks notable changes, new features, and bug fixes across releases.
 
+## v0.46.2
+
+### Groups with no members no longer re-run the membership sync every time (targeting `v0.46.2`, patch)
+
+**The bug.** Reported in
+[#680](https://github.com/slashdevops/idp-scim-sync/issues/680). Every run after the first one
+compares the Google Workspace groups-members with the copy in the state file. A group with no
+members was written to the state only if the state already held it with zero members. Two cases
+could therefore leave a group out of the state for good:
+
+* a group lost its last member in Google after the first sync;
+* an empty group joined the sync scope after the first sync, because it was newly created or newly
+  matched by `gws_groups_filter`.
+
+From then on, every run logged `provider groups-members and state groups-members are different`
+and redid the full membership comparison. The groups-members `items` count in the state file stayed
+below the groups `items` count.
+
+**Impact.** The cost was a WARN log line and extra work on every run. AWS was always correct: no
+SCIM calls were made while a run was stuck, and removing a group's last member in Google still
+removed that member in AWS.
+
+**The fix.** A group with no members in Google is now always written to the state with zero
+members, whatever the state held before. Members to remove from AWS are still worked out from
+the state, so access is still revoked when a group empties.
+
+**Upgrading.** No action is needed. Hash values are unchanged. The state file now also lists empty
+groups. A deployment affected by this bug writes them on its first run after the upgrade, and the
+warning stops from the run after that.
+
+**Dependencies.** `aws-sdk-go-v2/config` v1.33.27, `aws-sdk-go-v2/credentials` v1.21.8,
+`aws-sdk-go-v2/service/sts` v1.55.0, and `smithy-go` v1.29.0.
+
 ## v0.46.1
 
 ### Container images for the credential fix, and a release that stays a draft until complete (targeting `v0.46.1`, patch)
