@@ -2,6 +2,52 @@
 
 This document tracks notable changes, new features, and bug fixes across releases.
 
+## v0.46.3
+
+### Removing a group no longer stops every sync with `404 GROUP does not exist` (targeting `v0.46.3`, patch)
+
+**The bug.** Reported in
+[#689](https://github.com/slashdevops/idp-scim-sync/issues/689). When a group left the sync,
+because it was deleted in Google Workspace, renamed, or no longer matched `gws_groups_filter`, the
+next run deleted it from AWS IAM Identity Center and then tried to remove its members from it, one
+patch per group. AWS answers a patch on a group that does not exist with `404 GROUP does not
+exist`, so the run stopped before it stored the new state:
+
+```text
+error removing groups members from SCIM provider: scim: error patching group: statusCode: 404, errCode: , errMsg: GROUP does not exist.
+```
+
+The group stayed in the state file, so every later run tried again and failed the same way. A run
+that deleted the group and then failed for any other reason, such as throttling or a Lambda
+timeout, ended in the same place. A user who left every synced group followed the same pattern:
+the run deleted the user and then patched each group to remove them. AWS does not document what it
+answers to that, so it is now skipped as a precaution too.
+
+The first sync, which reads AWS instead of the state file, was not affected. Neither were groups
+with no members.
+
+**Impact.** Until the failure was cleared by editing the state file, membership removals that came
+after the failing group, and every state update, were skipped. A member removed from a group in
+Google could keep that access in AWS.
+
+**The fix.** Members are removed one by one only while both the group and the user stay in the
+sync. A group or user that leaves it is deleted from AWS as a whole, and AWS documents that this
+removes the access it granted ([Delete groups](https://docs.aws.amazon.com/singlesignon/latest/userguide/deletegroups.html),
+[Delete users](https://docs.aws.amazon.com/singlesignon/latest/userguide/deleteusers.html)), so the
+sync no longer sends those patches. Members removed from a group
+that stays, by users who stay, are still removed as before. This also saves one AWS call per
+deleted group and per group of a deleted user.
+
+**Upgrading.** No action is needed. Hash values and the state file format are unchanged. A
+deployment that is failing with the error above recovers on its first run after the upgrade,
+without editing the state file.
+
+**Dependencies.** `aws-sdk-go-v2` v1.51.1, `aws-sdk-go-v2/config` v1.34.2,
+`aws-sdk-go-v2/credentials` v1.22.2, `aws-sdk-go-v2/service/s3` v1.119.2,
+`aws-sdk-go-v2/service/secretsmanager` v1.53.2, `go-viper/mapstructure/v2` v2.6.0, and their
+indirect dependencies. CI uses `golangci/golangci-lint-action` v10.0.0 and
+`softprops/action-gh-release` v3.1.0.
+
 ## v0.46.2
 
 ### Groups with no members no longer re-run the membership sync every time (targeting `v0.46.2`, patch)

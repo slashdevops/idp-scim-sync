@@ -702,7 +702,7 @@ func TestMembersOperations(t *testing.T) {
 			wantErr:    true,
 		},
 		{
-			name: "one group: 1 add, 1 equal, 1 delete",
+			name: "one group: 1 add, 1 equal; a user who left every group is deleted, not removed from the group",
 			args: args{
 				idp: GroupsMembersResultBuilder().WithResources(
 					[]*GroupMembers{
@@ -755,20 +755,8 @@ func TestMembersOperations(t *testing.T) {
 						).Build(),
 				},
 			).Build(),
-			wantDelete: GroupsMembersResultBuilder().WithResources(
-				[]*GroupMembers{
-					GroupMembersBuilder().
-						WithGroup(
-							&Group{IPID: "1", SCIMID: "1", Name: "group 1", Email: "group.1@mail.com", HashCode: Hash(&Group{IPID: "1", SCIMID: "1", Name: "group 1", Email: "group.1@mail.com"})},
-						).
-						WithResources(
-							[]*Member{
-								MemberBuilder().WithIPID("3").WithSCIMID("3").WithEmail("user.3@mail.com").WithStatus("ACTIVE").Build(),
-							},
-						).Build(),
-				},
-			).Build(),
-			wantErr: false,
+			wantDelete: GroupsMembersResultBuilder().WithResources([]*GroupMembers{}).Build(),
+			wantErr:    false,
 		},
 		{
 			name: "two groups: g1 -> add 1, g1 -> equal 1, g2 -> equal 1, g1 -> delete 1, g2 -> delete 1",
@@ -1440,7 +1428,7 @@ func TestMembersDataSets(t *testing.T) {
 			wantDelete: make([]*GroupMembers, 0),
 		},
 		{
-			name: "one group: 1 add, 1 equal, 1 delete",
+			name: "one group: 1 add, 1 equal; a user who left every group is deleted, not removed from the group",
 			args: args{
 				idp: []*GroupMembers{
 					{
@@ -1497,22 +1485,7 @@ func TestMembersDataSets(t *testing.T) {
 				},
 			},
 
-			wantDelete: []*GroupMembers{
-				{
-					Items: 1,
-					Group: &Group{IPID: "1", SCIMID: "1", Name: "group 1", Email: "group.1@mail.com", HashCode: Hash(&Group{IPID: "1", SCIMID: "1", Name: "group 1", Email: "group.1@mail.com"})},
-					Resources: []*Member{
-						MemberBuilder().WithIPID("3").WithSCIMID("3").WithEmail("user.3@mail.com").WithStatus("ACTIVE").Build(),
-					},
-					HashCode: Hash(&GroupMembers{
-						Items: 1,
-						Group: &Group{IPID: "1", SCIMID: "1", Name: "group 1", Email: "group.1@mail.com", HashCode: Hash(&Group{IPID: "1", SCIMID: "1", Name: "group 1", Email: "group.1@mail.com"})},
-						Resources: []*Member{
-							MemberBuilder().WithIPID("3").WithSCIMID("3").WithEmail("user.3@mail.com").WithStatus("ACTIVE").Build(),
-						},
-					}),
-				},
-			},
+			wantDelete: []*GroupMembers{},
 		},
 		{
 			name: "two groups: g1 -> add 1, g1 -> equal 1, g2 -> equal 1, g1 -> delete 1, g2 -> delete 1",
@@ -1803,23 +1776,31 @@ func TestMembersDataSets_EmptyIdPGroup(t *testing.T) {
 			wantEqual: []string{"g1:"},
 		},
 		{
-			name:       "empty in the IdP and still has members in SCIM or state",
-			idp:        []*GroupMembers{groupMembers("g1", "")},
-			scim:       []*GroupMembers{groupMembers("g1", "scim-g1", member("a@example.com", "scim-a"))},
-			wantEqual:  []string{"g1:"},
-			wantDelete: []string{"g1:a@example.com"},
-		},
-		{
-			name: "empty IdP group next to a group with members",
+			// a stays in g2, so it remains a user and is removed from g1 alone.
+			name: "empty in the IdP and still has members in SCIM or state",
 			idp: []*GroupMembers{
-				groupMembers("g1", "", member("a@example.com", "")),
-				groupMembers("g2", ""),
+				groupMembers("g1", ""),
+				groupMembers("g2", "", member("a@example.com", "")),
 			},
 			scim: []*GroupMembers{
 				groupMembers("g1", "scim-g1", member("a@example.com", "scim-a")),
+				groupMembers("g2", "scim-g2", member("a@example.com", "scim-a")),
+			},
+			wantEqual:  []string{"g1:", "g2:a@example.com"},
+			wantDelete: []string{"g1:a@example.com"},
+		},
+		{
+			// b stays in g1, so it remains a user and is removed from g2 alone.
+			name: "empty IdP group next to a group with members",
+			idp: []*GroupMembers{
+				groupMembers("g1", "", member("a@example.com", ""), member("b@example.com", "")),
+				groupMembers("g2", ""),
+			},
+			scim: []*GroupMembers{
+				groupMembers("g1", "scim-g1", member("a@example.com", "scim-a"), member("b@example.com", "scim-b")),
 				groupMembers("g2", "scim-g2", member("b@example.com", "scim-b")),
 			},
-			wantEqual:  []string{"g1:a@example.com", "g2:"},
+			wantEqual:  []string{"g1:a@example.com,b@example.com", "g2:"},
 			wantDelete: []string{"g2:b@example.com"},
 		},
 	}
@@ -1946,4 +1927,116 @@ func TestUpdateGroupsMembersSCIMID(t *testing.T) {
 		assert.Equal(t, "ACTIVE", got.Resources[1].Resources[1].Status)
 		assert.Equal(t, "ACTIVE", got.Resources[1].Resources[2].Status)
 	})
+}
+
+// TestMembersDataSets_ResourcesLeavingTheIdP covers members whose group or
+// user leaves the identity provider. The sync deletes that group or user from
+// SCIM as a whole, which removes the access it granted, so the remove set must
+// not patch them as well: a patch on a deleted group answers 404 and aborts the
+// run before the state is stored
+// (https://github.com/slashdevops/idp-scim-sync/issues/689).
+func TestMembersDataSets_ResourcesLeavingTheIdP(t *testing.T) {
+	member := func(email, scimID string) *Member {
+		return MemberBuilder().WithIPID("ipid-" + email).WithSCIMID(scimID).WithEmail(email).WithStatus("ACTIVE").Build()
+	}
+	groupMembers := func(name, scimID string, members ...*Member) *GroupMembers {
+		g := GroupBuilder().WithIPID("ipid-" + name).WithSCIMID(scimID).WithName(name).Build()
+		return GroupMembersBuilder().WithGroup(g).WithResources(members).Build()
+	}
+	// summary flattens a data set to "group:email,email" entries, ordered.
+	summary := func(gms []*GroupMembers) []string {
+		out := make([]string, 0, len(gms))
+		for _, gm := range gms {
+			emails := make([]string, 0, len(gm.Resources))
+			for _, m := range gm.Resources {
+				emails = append(emails, m.Email)
+			}
+			slices.Sort(emails)
+			out = append(out, gm.Group.Name+":"+strings.Join(emails, ","))
+		}
+		slices.Sort(out)
+		return out
+	}
+
+	tests := []struct {
+		name       string
+		idp        []*GroupMembers
+		scim       []*GroupMembers
+		wantEqual  []string
+		wantDelete []string
+	}{
+		{
+			name: "group left the IdP: its members are not removed",
+			idp:  []*GroupMembers{groupMembers("stay", "", member("a@example.com", ""))},
+			scim: []*GroupMembers{
+				groupMembers("stay", "scim-stay", member("a@example.com", "scim-a")),
+				groupMembers("gone", "scim-gone", member("a@example.com", "scim-a")),
+			},
+			wantEqual: []string{"stay:a@example.com"},
+		},
+		{
+			name: "group left the IdP while a surviving group loses a member",
+			idp: []*GroupMembers{
+				groupMembers("stay", "", member("a@example.com", "")),
+				groupMembers("other", "", member("b@example.com", "")),
+			},
+			scim: []*GroupMembers{
+				groupMembers("stay", "scim-stay", member("a@example.com", "scim-a"), member("b@example.com", "scim-b")),
+				groupMembers("other", "scim-other", member("b@example.com", "scim-b")),
+				groupMembers("gone", "scim-gone", member("a@example.com", "scim-a")),
+			},
+			wantEqual:  []string{"other:b@example.com", "stay:a@example.com"},
+			wantDelete: []string{"stay:b@example.com"},
+		},
+		{
+			name: "user left every IdP group: not removed member by member",
+			idp:  []*GroupMembers{groupMembers("eng", "", member("a@example.com", ""))},
+			scim: []*GroupMembers{
+				groupMembers("eng", "scim-eng", member("a@example.com", "scim-a"), member("b@example.com", "scim-b")),
+			},
+			wantEqual: []string{"eng:a@example.com"},
+		},
+		{
+			name: "user left one group but stays in another: removed from that group",
+			idp: []*GroupMembers{
+				groupMembers("eng", "", member("a@example.com", "")),
+				groupMembers("ops", "", member("b@example.com", "")),
+			},
+			scim: []*GroupMembers{
+				groupMembers("eng", "scim-eng", member("a@example.com", "scim-a"), member("b@example.com", "scim-b")),
+				groupMembers("ops", "scim-ops", member("b@example.com", "scim-b")),
+			},
+			wantEqual:  []string{"eng:a@example.com", "ops:b@example.com"},
+			wantDelete: []string{"eng:b@example.com"},
+		},
+		{
+			name: "group emptied in the IdP, its user stays in another group: removed from it",
+			idp: []*GroupMembers{
+				groupMembers("eng", ""),
+				groupMembers("ops", "", member("b@example.com", "")),
+			},
+			scim: []*GroupMembers{
+				groupMembers("eng", "scim-eng", member("b@example.com", "scim-b")),
+				groupMembers("ops", "scim-ops", member("b@example.com", "scim-b")),
+			},
+			wantEqual:  []string{"eng:", "ops:b@example.com"},
+			wantDelete: []string{"eng:b@example.com"},
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			gotCreate, gotEqual, gotDelete := membersDataSets(tt.idp, tt.scim)
+
+			if diff := cmp.Diff([]string{}, summary(gotCreate)); diff != "" {
+				t.Errorf("membersDataSets() create (-want +got):\n%s", diff)
+			}
+			if diff := cmp.Diff(append([]string{}, tt.wantEqual...), summary(gotEqual)); diff != "" {
+				t.Errorf("membersDataSets() equal (-want +got):\n%s", diff)
+			}
+			if diff := cmp.Diff(append([]string{}, tt.wantDelete...), summary(gotDelete)); diff != "" {
+				t.Errorf("membersDataSets() delete (-want +got):\n%s", diff)
+			}
+		})
+	}
 }

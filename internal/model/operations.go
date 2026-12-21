@@ -29,7 +29,9 @@ var (
 // create: groups that exist in "idp" but not in "scim" or "state"
 // update: groups that exist in "idp" and in "scim" or "state" but attributes changed in idp
 // equal: groups that exist in both "idp" and "scim" or "state" and their attributes are equal
-// remove: groups that exist in "scim" or "state" but not in "idp"
+// remove: members that exist in "scim" or "state" but not in "idp", only for
+// groups and users that are still in "idp"; a group or user that left "idp" is
+// deleted as a whole, which already removes the access it granted
 //
 // also this extract the id from scim to fill the results
 func MembersOperations(idp, scim *GroupsMembersResult) (create, equal, remove *GroupsMembersResult, err error) {
@@ -283,11 +285,15 @@ func membersDataSets(idp, scim []*GroupMembers) (create, equal, remove []*GroupM
 	idpMemberSet := make(map[string]map[string]Member)
 	scimMemberSet := make(map[string]map[string]Member)
 	scimGroupsSet := make(map[string]Group)
+	// idpEmails holds every member of every identity provider group: the users
+	// in scope, since the sync takes its users from the groups members.
+	idpEmails := make(map[string]struct{})
 
 	for _, grpMembers := range idp {
 		idpMemberSet[grpMembers.Group.Name] = make(map[string]Member)
 		for _, member := range grpMembers.Resources {
 			idpMemberSet[grpMembers.Group.Name][member.Email] = *member
+			idpEmails[member.Email] = struct{}{}
 		}
 	}
 
@@ -362,14 +368,35 @@ func membersDataSets(idp, scim []*GroupMembers) (create, equal, remove []*GroupM
 		}
 	}
 
+	// Members are removed one by one only while both the group and the user
+	// stay in the identity provider. A group or a user that leaves it is
+	// deleted from SCIM as a whole, and AWS documents that this deletion
+	// removes the access it granted, so the patches add nothing:
+	//   - for a deleted group they also fail: PatchGroup answers 404 for a
+	//     group that does not exist, the run stops before the state is stored,
+	//     and every later run fails the same way
+	//     (https://github.com/slashdevops/idp-scim-sync/issues/689);
+	//   - for a deleted user, AWS does not document its answer, so they are
+	//     skipped as a precaution.
+	// The users in scope are exactly the members of the identity provider
+	// groups, so a user found in none of them is one the sync deletes.
 	for _, grpMembers := range scim {
+		idpMembers, groupInIdP := idpMemberSet[grpMembers.Group.Name]
+		if !groupInIdP {
+			continue
+		}
+
 		toD := make(map[string][]*Member)
 		toD[grpMembers.Group.Name] = make([]*Member, 0)
 
 		for _, member := range grpMembers.Resources {
-			if _, ok := idpMemberSet[grpMembers.Group.Name][member.Email]; !ok {
-				toD[grpMembers.Group.Name] = append(toD[grpMembers.Group.Name], member)
+			if _, ok := idpMembers[member.Email]; ok {
+				continue
 			}
+			if _, userInIdP := idpEmails[member.Email]; !userInIdP {
+				continue
+			}
+			toD[grpMembers.Group.Name] = append(toD[grpMembers.Group.Name], member)
 		}
 
 		if len(toD[grpMembers.Group.Name]) > 0 {
