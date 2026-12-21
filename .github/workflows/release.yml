@@ -35,51 +35,20 @@ jobs:
       - name: Test
         run: make test
 
+  # Builds, attests (GitHub artifact attestations, SLSA v1.0 Build Level 3)
+  # and verifies the release zips in the reusable build-dist.yml. The build
+  # must stay in that reusable workflow: it is the signer identity users pin
+  # when they verify (see SECURITY.md).
   build:
     name: Build Distribution
     needs: test
-    runs-on: ubuntu-26.04
     permissions:
       contents: read
-    outputs:
-      hashes: ${{ steps.hash.outputs.hashes }}
-    steps:
-      - name: Check out code
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
-
-      - name: Set up Go 1.x
-        id: go
-        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5  # v7.1.0
-        with:
-          go-version-file: ./go.mod
-
-      - name: Go version
-        run: |
-          go version
-
-      - name: Build Distribution Cross-Platform
-        run: |
-          GIT_VERSION=${{ github.ref_name }} make build-dist
-
-      - name: Build Distribution zip Assets
-        run: |
-          GIT_VERSION=${{ github.ref_name }} make build-dist-zip
-
-      - name: Generate subject hashes for SLSA provenance
-        id: hash
-        run: |
-          cd dist/assets
-          # base64-encode the sha256sum output across all release zip artifacts;
-          # consumed by slsa-github-generator to bind provenance to these subjects.
-          HASHES=$(sha256sum *.zip | base64 -w0)
-          echo "hashes=${HASHES}" >> "$GITHUB_OUTPUT"
-
-      - name: Upload Distribution files
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
-        with:
-          name: dist
-          path: ./dist/
-          retention-days: 1
+      id-token: write
+      attestations: write
+    uses: ./.github/workflows/build-dist.yml
+    with:
+      version: ${{ github.ref_name }}
 
   container_image:
     name: Publish Container Images
@@ -92,7 +61,8 @@ jobs:
 
   # The release is created as a draft and published by publish-github-release
   # only after every other job has succeeded, so a failed job never leaves a
-  # public release with missing container images, provenance or SAM version.
+  # public release with missing container images or SAM version. The zips and
+  # their attestation bundle come from build-dist.yml, already verified.
   create-github-release:
     name: Create Github Release (draft)
     needs: build
@@ -119,25 +89,6 @@ jobs:
           files: |
             dist/assets/**
 
-  provenance:
-    name: Generate SLSA provenance for release assets
-    needs: [build, create-github-release]
-    permissions:
-      actions: read       # read workflow info for provenance subject
-      id-token: write     # keyless signing via Sigstore Fulcio
-      contents: write     # upload multiple.intoto.jsonl to the release
-    # slsa-github-generator MUST be pinned by tag, not SHA. The SLSA verifier
-    # checks the workflow ref against its own allow-list of signed releases.
-    # See https://github.com/slsa-framework/slsa-github-generator/blob/main/internal/builders/generic/README.md#referencing-the-slsa-generator
-    uses: slsa-framework/slsa-github-generator/.github/workflows/generator_generic_slsa3.yml@v2.1.0
-    with:
-      base64-subjects: ${{ needs.build.outputs.hashes }}
-      upload-assets: true
-      # Upload to the draft created above. With "true" the generator's
-      # action-gh-release lists releases to find the draft by tag (the
-      # get-by-tag API does not return drafts) instead of creating a new one.
-      draft-release: "true"
-
   aws_sam:
     name: Create and Publish AWS SAM Serverless Application
     needs: create-github-release
@@ -152,7 +103,7 @@ jobs:
 
   publish-github-release:
     name: Publish Github Release
-    needs: [create-github-release, container_image, provenance, aws_sam]
+    needs: [create-github-release, container_image, aws_sam]
     runs-on: ubuntu-26.04
     permissions:
       contents: write
@@ -164,7 +115,7 @@ jobs:
         run: |
           assets=$(gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json assets --jq '.assets[].name')
           echo "$assets"
-          echo "$assets" | grep -qx 'multiple.intoto.jsonl'
+          echo "$assets" | grep -qx 'idp-scim-sync.intoto.jsonl'
           echo "$assets" | grep -q '\.zip$'
 
       - name: Publish the release

@@ -2,6 +2,46 @@
 
 This document tracks notable changes, new features, and bug fixes across releases.
 
+## v0.46.4
+
+### Release provenance moves to GitHub artifact attestations (targeting `v0.46.4`, patch)
+
+**Why.** Release zips were attested with
+[slsa-github-generator](https://github.com/slsa-framework/slsa-github-generator), and users verified
+them with [slsa-verifier](https://github.com/slsa-framework/slsa-verifier). Both projects are now
+archived. Their last releases run actions built for Node.js 20, which GitHub has deprecated, and
+will not be updated
+([#692](https://github.com/slashdevops/idp-scim-sync/issues/692)). Their archive notice recommends
+GitHub artifact attestations.
+
+**What changed.** The release zips are now built, attested and verified in a reusable workflow,
+[`build-dist.yml`](../.github/workflows/build-dist.yml), with
+[`actions/attest`](https://github.com/actions/attest). Building inside a reusable workflow keeps the
+provenance at SLSA v1.0 Build Level 3. Each release ships one attestation covering every zip:
+
+* stored in GitHub, and verified with `gh attestation verify`;
+* also attached to the release as `idp-scim-sync.intoto.jsonl`, a Sigstore bundle, for offline
+  verification. It replaces `multiple.intoto.jsonl`.
+
+The release workflow verifies every zip against its attestation before it creates the release. A
+new dry-run workflow runs the same build, attestation and verification on pull requests that change
+the release build, without publishing anything.
+
+**Impact on users.** How you verify a release zip changes from v0.46.4 on. See
+[Verifying release artifacts](../SECURITY.md#verifying-release-artifacts):
+
+```shell
+gh attestation verify idpscim-linux-amd64.zip \
+  --repo slashdevops/idp-scim-sync \
+  --signer-workflow slashdevops/idp-scim-sync/.github/workflows/build-dist.yml \
+  --source-ref refs/tags/v0.46.4 \
+  --deny-self-hosted-runners
+```
+
+Releases up to v0.46.3 keep their `multiple.intoto.jsonl`, and the archived `slsa-verifier` v2.7.1
+still verifies them. Container images are unchanged: still signed with Cosign keyless. The programs
+themselves are unchanged.
+
 ## v0.46.3
 
 ### Removing a group no longer stops every sync with `404 GROUP does not exist` (targeting `v0.46.3`, patch)

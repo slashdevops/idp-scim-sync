@@ -9,27 +9,35 @@ The release automation is driven by the GitHub Actions workflow in [../.github/w
 When you push a semantic version tag such as `v0.44.1`, the release workflow:
 
 1. Runs the test job.
-2. Builds cross-platform distribution artifacts and their zip assets.
-3. Creates the GitHub Release **as a draft**, with the zip assets attached.
-4. In parallel: publishes the container images, generates the SLSA provenance and uploads it to
-   the draft, and publishes the AWS SAM application.
+2. Builds the cross-platform binaries and their zip assets in the reusable
+   [build-dist.yml](../.github/workflows/build-dist.yml), attests their build provenance with
+   [GitHub artifact attestations](https://docs.github.com/en/actions/concepts/security/artifact-attestations)
+   (SLSA v1.0 Build Level 3), and verifies the attestations. A zip whose provenance does not
+   verify stops the release here.
+3. Creates the GitHub Release **as a draft**, with the zip assets and the attestation bundle
+   `idp-scim-sync.intoto.jsonl` attached.
+4. In parallel: publishes the container images and the AWS SAM application.
 5. **Publishes the GitHub Release and marks it latest**, only when every job above has succeeded
-   and the draft holds the provenance and the zip assets.
+   and the draft holds the zip assets and the attestation bundle.
 
 ```mermaid
 flowchart LR
-    T["test"] --> B["build"]
+    T["test"] --> B["build<br/>(build-dist.yml: build, attest, verify)"]
     B --> D["create-github-release<br/>(draft)"]
     B --> C["container_image"]
-    D --> P["provenance<br/>(uploads to the draft)"]
     D --> S["aws_sam"]
-    C --> PUB["publish-github-release<br/>(draft → published, latest)"]
-    P --> PUB
+    D --> PUB["publish-github-release<br/>(draft → published, latest)"]
+    C --> PUB
     S --> PUB
 ```
 
 If any job fails, the release stays a draft: users never see a release with missing images,
-provenance or SAM version. Fix the cause and re-run the failed jobs, then the publish job runs.
+provenance or SAM version.
+
+The build, attestation and verification can be tried without releasing: the
+[Build Distribution (dry run)](../.github/workflows/build-dist-dry-run.yml) workflow runs them on
+every pull request that changes the release build, and on demand from the Actions tab. It
+publishes nothing. Fix the cause and re-run the failed jobs, then the publish job runs.
 
 ## Before Tagging
 
@@ -79,7 +87,8 @@ After the tag is pushed, monitor these outcomes:
 
 * The draft GitHub Release, with the assets uploaded from `dist/assets`
 * Container image publish job completion
-* SLSA provenance (`multiple.intoto.jsonl`) uploaded to the draft
+* The attestation bundle (`idp-scim-sync.intoto.jsonl`) uploaded to the draft; users verify
+  the zips as described in [SECURITY.md](../SECURITY.md#verifying-release-artifacts)
 * AWS SAM publish job completion
 * The `Publish Github Release` job, which turns the draft into the latest release
 

@@ -1,0 +1,100 @@
+name: "Build Distribution"
+
+# Builds the release binaries and zips, attests their build provenance with
+# GitHub artifact attestations, and verifies the attestations before handing
+# the files on.
+#
+# The build and the attestation run in this reusable workflow, not in the
+# workflow that calls it. That isolates the build from the caller, which is
+# what SLSA v1.0 Build Level 3 asks for, and makes this workflow the signer
+# consumers pin with `gh attestation verify --signer-workflow`:
+# https://docs.github.com/en/actions/how-tos/secure-your-work/use-artifact-attestations/increase-security-rating
+#
+# Renaming or moving this file changes the signer identity: update
+# SECURITY.md and tell users in docs/Whats-New.md.
+
+on:
+  workflow_call:
+    inputs:
+      version:
+        description: "Version stamped into the binaries and zip names (GIT_VERSION)"
+        type: string
+        required: true
+
+env:
+  MAKE_STOP_ON_ERRORS: true
+  # Release asset holding the Sigstore bundle as JSON lines, for offline
+  # verification with `gh attestation verify --bundle`. The .intoto.jsonl
+  # suffix is what OpenSSF Scorecard's Signed-Releases check counts as
+  # provenance, and the name SLSA tooling expects.
+  ATTESTATION_BUNDLE: idp-scim-sync.intoto.jsonl
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Build, attest and verify
+    runs-on: ubuntu-26.04
+    permissions:
+      contents: read
+      id-token: write       # Sigstore keyless signing certificate
+      attestations: write   # store the attestation in the GitHub attestations API
+    steps:
+      - name: Check out code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+
+      - name: Set up Go 1.x
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5  # v7.1.0
+        with:
+          go-version-file: ./go.mod
+
+      - name: Build distribution binaries and zip assets
+        env:
+          GIT_VERSION: ${{ inputs.version }}
+        run: |
+          make build-dist
+          make build-dist-zip
+
+      - name: Attest build provenance
+        id: attest
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6  # v4.2.2
+        with:
+          subject-path: dist/assets/*.zip
+
+      - name: Add the attestation bundle to the release assets
+        env:
+          BUNDLE_PATH: ${{ steps.attest.outputs.bundle-path }}
+        run: jq -c . "${BUNDLE_PATH}" > "dist/assets/${ATTESTATION_BUNDLE}"
+
+      # Check the provenance the way SECURITY.md tells users to, both from the
+      # GitHub attestations API and from the bundle file, so a release never
+      # ships provenance that does not verify.
+      - name: Verify the attestations
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SOURCE_REF: ${{ github.ref }}
+        run: |
+          signer="${GITHUB_REPOSITORY}/.github/workflows/build-dist.yml"
+          for zip in dist/assets/*.zip; do
+            for source in api bundle; do
+              args=()
+              if [ "${source}" = bundle ]; then
+                args=(--bundle "dist/assets/${ATTESTATION_BUNDLE}")
+              fi
+              gh attestation verify "${zip}" "${args[@]}" \
+                --repo "${GITHUB_REPOSITORY}" \
+                --signer-workflow "${signer}" \
+                --source-ref "${SOURCE_REF}" \
+                --deny-self-hosted-runners \
+                > /dev/null
+              echo "verified (${source}): ${zip}"
+            done
+          done
+
+      - name: Upload Distribution files
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
+        with:
+          name: dist
+          path: ./dist/
+          retention-days: 1
