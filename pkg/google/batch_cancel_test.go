@@ -2,13 +2,17 @@ package google
 
 import (
 	"context"
+	"maps"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strconv"
+	"strings"
 	"sync"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 	admin "google.golang.org/api/admin/directory/v1"
 	"google.golang.org/api/option"
 )
@@ -119,4 +123,40 @@ func TestListGroupMembersBatch_respectsCancelledContext(t *testing.T) {
 	mu.Lock()
 	defer mu.Unlock()
 	assert.Zero(t, served, "requests were issued despite an already-cancelled context")
+}
+
+// ListGroupMembersBatch must return an entry for every requested group, even a
+// group with no members. The sync reads a group missing from the result as a
+// group that left the directory, and does not remove members from it one by
+// one (https://github.com/slashdevops/idp-scim-sync/issues/689), so a missing
+// entry would silently keep removed members in AWS.
+func TestListGroupMembersBatch_entryForEveryGroup(t *testing.T) {
+	svr := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		// .../groups/{groupKey}/members
+		if strings.Contains(r.URL.Path, "/groups/with-members/") {
+			_, _ = w.Write([]byte(`{"members":[{"id":"1","email":"a@example.com","type":"USER","status":"ACTIVE"}]}`))
+			return
+		}
+		_, _ = w.Write([]byte(`{}`))
+	}))
+	defer svr.Close()
+
+	svc, err := admin.NewService(t.Context(),
+		option.WithHTTPClient(svr.Client()),
+		option.WithEndpoint(svr.URL),
+		option.WithUserAgent("test"),
+	)
+	require.NoError(t, err)
+
+	client, err := NewDirectoryService(svc)
+	require.NoError(t, err)
+
+	got, err := client.ListGroupMembersBatch(t.Context(), []string{"with-members", "empty-1", "empty-2"})
+	require.NoError(t, err)
+
+	assert.ElementsMatch(t, []string{"with-members", "empty-1", "empty-2"}, slices.Collect(maps.Keys(got)))
+	assert.Len(t, got["with-members"], 1)
+	assert.Empty(t, got["empty-1"])
+	assert.Empty(t, got["empty-2"])
 }
