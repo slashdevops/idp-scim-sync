@@ -278,3 +278,144 @@ func TestStateSync(t *testing.T) {
 		assert.Contains(t, err.Error(), "SCIM unavailable")
 	})
 }
+
+// testSyncUser builds a SCIM user with a primary email, the way the sync
+// resolves members to users.
+func testSyncUser(ipID, scimID, email string) *model.User {
+	return model.UserBuilder().
+		WithIPID(ipID).
+		WithSCIMID(scimID).
+		WithUserName(email).
+		WithDisplayName(email).
+		WithName(model.NameBuilder().WithGivenName("Given").WithFamilyName("Family").Build()).
+		WithEmails([]model.Email{model.EmailBuilder().WithValue(email).WithType("work").WithPrimary(true).Build()}).
+		WithActive(true).
+		Build()
+}
+
+// testSyncMembers builds the GroupMembers entry of a group for the given users.
+func testSyncMembers(group *model.Group, users ...*model.User) *model.GroupMembers {
+	members := make([]*model.Member, 0, len(users))
+	for _, u := range users {
+		members = append(members, model.MemberBuilder().
+			WithIPID(u.IPID).
+			WithSCIMID(u.SCIMID).
+			WithEmail(u.GetPrimaryEmailAddress()).
+			WithStatus("ACTIVE").
+			Build())
+	}
+
+	return model.GroupMembersBuilder().WithGroup(group).WithResources(members).Build()
+}
+
+// TestStateSyncDeletedGroupMembers covers a group that leaves the identity
+// provider (deleted in Google, or removed from the groups filter) while it is
+// still present in the state file.
+//
+// reconcilingGroups deletes the group from the SCIM provider first, so the
+// members of that group must not be patched afterwards: the group no longer
+// exists and AWS answers `404 GROUP does not exist`, which aborts the whole
+// run before the new state is stored. Every following run then fails the same
+// way, because the stale group is still in the state.
+func TestStateSyncDeletedGroupMembers(t *testing.T) {
+	ctx := context.Background()
+
+	stay := model.GroupBuilder().WithIPID("g-stay").WithSCIMID("scim-g-stay").WithName("Stay").WithEmail("stay@test.com").Build()
+	gone := model.GroupBuilder().WithIPID("g-gone").WithSCIMID("scim-g-gone").WithName("Gone").WithEmail("gone@test.com").Build()
+	u1 := testSyncUser("u1", "scim-u1", "u1@test.com")
+	u2 := testSyncUser("u2", "scim-u2", "u2@test.com")
+
+	users := func() *model.UsersResult {
+		return model.UsersResultBuilder().WithResources([]*model.User{u1, u2}).Build()
+	}
+
+	tests := []struct {
+		name string
+		// idpStay is the members of the surviving group on the identity provider side.
+		idpStay []*model.User
+		// wantRemovedFrom maps group name to the member emails that
+		// DeleteGroupsMembers must be called with; empty means no call at all.
+		wantRemovedFrom map[string][]string
+	}{
+		{
+			name:            "members of a deleted group are not patched",
+			idpStay:         []*model.User{u1, u2},
+			wantRemovedFrom: nil,
+		},
+		{
+			name:            "members of a surviving group are still removed",
+			idpStay:         []*model.User{u1},
+			wantRemovedFrom: map[string][]string{"Stay": {"u2@test.com"}},
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			mockCtrl := gomock.NewController(t)
+			defer mockCtrl.Finish()
+			mockSCIM := mocks.NewMockSCIMService(mockCtrl)
+
+			state := &model.State{
+				LastSync: time.Now().Format(time.RFC3339),
+				Resources: &model.StateResources{
+					Groups: model.GroupsResultBuilder().WithResources([]*model.Group{stay, gone}).Build(),
+					Users:  users(),
+					GroupsMembers: model.GroupsMembersResultBuilder().WithResources([]*model.GroupMembers{
+						testSyncMembers(stay, u1, u2),
+						testSyncMembers(gone, u1, u2),
+					}).Build(),
+				},
+			}
+
+			// The identity provider only knows the "Stay" group.
+			idpGroups := model.GroupsResultBuilder().WithResources([]*model.Group{
+				model.GroupBuilder().WithIPID("g-stay").WithName("Stay").WithEmail("stay@test.com").Build(),
+			}).Build()
+			idpMembers := model.GroupsMembersResultBuilder().WithResources([]*model.GroupMembers{
+				testSyncMembers(model.GroupBuilder().WithIPID("g-stay").WithName("Stay").WithEmail("stay@test.com").Build(), tt.idpStay...),
+			}).Build()
+
+			mockSCIM.EXPECT().
+				DeleteGroups(gomock.Any(), gomock.Any()).
+				DoAndReturn(func(_ context.Context, gr *model.GroupsResult) error {
+					if assert.Len(t, gr.Resources, 1) {
+						assert.Equal(t, "Gone", gr.Resources[0].Name)
+					}
+					return nil
+				})
+
+			if len(tt.wantRemovedFrom) > 0 {
+				mockSCIM.EXPECT().
+					DeleteGroupsMembers(gomock.Any(), gomock.Any()).
+					DoAndReturn(func(_ context.Context, gmr *model.GroupsMembersResult) error {
+						got := make(map[string][]string)
+						for _, gm := range gmr.Resources {
+							for _, m := range gm.Resources {
+								got[gm.Group.Name] = append(got[gm.Group.Name], m.Email)
+							}
+						}
+						assert.Equal(t, tt.wantRemovedFrom, got)
+						return nil
+					})
+			}
+			// With no wanted removal there is deliberately no expectation:
+			// gomock fails the test on an unexpected DeleteGroupsMembers call.
+
+			groups, _, members, err := stateSync(ctx, state, mockSCIM, idpGroups, users(), idpMembers)
+			assert.NoError(t, err)
+
+			if assert.NotNil(t, groups) {
+				names := make([]string, 0, len(groups.Resources))
+				for _, g := range groups.Resources {
+					names = append(names, g.Name)
+				}
+				assert.Equal(t, []string{"Stay"}, names, "the deleted group must not stay in the new state")
+			}
+			if assert.NotNil(t, members) {
+				for _, gm := range members.Resources {
+					assert.NotEqual(t, "Gone", gm.Group.Name, "members of the deleted group must not stay in the new state")
+				}
+			}
+		})
+	}
+}

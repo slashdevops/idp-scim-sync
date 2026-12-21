@@ -226,10 +226,49 @@ func syncGroupsMembersFromState(
 		return nil, fmt.Errorf("error reconciling groups members: %w", err)
 	}
 
+	membersDelete = excludeDeletedGroupsMembers(membersDelete, totalGroupsResult)
+
 	membersCreated, err := reconcilingGroupsMembers(ctx, scim, membersCreate, membersDelete)
 	if err != nil {
 		return nil, fmt.Errorf("error reconciling groups members: %w", err)
 	}
 
 	return model.MergeGroupsMembersResult(membersCreated, membersEqual), nil
+}
+
+// excludeDeletedGroupsMembers drops from remove the entries of the groups that
+// are not in groups.
+//
+// The members to remove are computed against the state, so a group that left
+// the identity provider (deleted, or removed from the groups filter) shows up
+// there with all of its members. That group has already been deleted from the
+// SCIM provider by reconcilingGroups, and deleting a group removes its
+// members, so patching them afterwards is pointless. Worse, the SCIM provider
+// answers "404 GROUP does not exist", which aborts the sync before the new
+// state is stored, and every following run fails the same way because the
+// stale group stays in the state.
+//
+// groups must be the groups that remain after reconcilingGroups (created,
+// updated and equal); groups are matched by name, like model.MembersOperations.
+func excludeDeletedGroupsMembers(remove *model.GroupsMembersResult, groups *model.GroupsResult) *model.GroupsMembersResult {
+	existing := make(map[string]struct{}, len(groups.Resources))
+	for _, group := range groups.Resources {
+		existing[group.Name] = struct{}{}
+	}
+
+	kept := make([]*model.GroupMembers, 0, len(remove.Resources))
+	for _, groupMembers := range remove.Resources {
+		if _, ok := existing[groupMembers.Group.Name]; !ok {
+			slog.Info("skipping the removal of members from a deleted group",
+				"group", groupMembers.Group.Name,
+				"members", len(groupMembers.Resources),
+			)
+
+			continue
+		}
+
+		kept = append(kept, groupMembers)
+	}
+
+	return model.GroupsMembersResultBuilder().WithResources(kept).Build()
 }

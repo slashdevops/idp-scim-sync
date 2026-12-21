@@ -2,6 +2,36 @@
 
 This document tracks notable changes, new features, and bug fixes across releases.
 
+## v0.46.3
+
+### Removing a group no longer fails the sync with `404 GROUP does not exist` (targeting `v0.46.3`, patch)
+
+**The bug.** A group that leaves the identity provider, because it was deleted in Google Workspace
+or removed from `gws_groups_filter`, is deleted from AWS IAM Identity Center on the next run. That
+run then tried to remove the members of the group it had just deleted. The members to remove are
+worked out against the state file, where the group is still listed with all its members. AWS answers
+a patch on a deleted group with `404 GROUP does not exist`, and the run stopped with:
+
+```text
+error removing groups members from SCIM provider: scim: error patching group: statusCode: 404, errMsg: GROUP does not exist.
+```
+
+**Impact.** The run stopped before it stored the new state, so the group stayed in the state file
+and every later run failed the same way. Changes made earlier in each run, such as creating users
+and groups and adding members, were still applied to AWS. The member removals that came after the
+failing group, and the state update, were not. A member removed from a group in Google could
+therefore keep that access in AWS until the failure was cleared. The same happened when a group was
+deleted directly in AWS before the run.
+
+**The fix.** Members are now removed only from groups that still exist after the groups have been
+reconciled. Deleting a group already removes its members, so nothing is lost. Members removed from a
+group that remains are still removed from AWS as before. The deleted group, and its members, are
+also left out of the new state.
+
+**Upgrading.** No action is needed, and no state file or hash value changes. A deployment that is
+already failing with the error above recovers on its first run after the upgrade, without editing the
+state file.
+
 ## v0.46.2
 
 ### Groups with no members no longer re-run the membership sync every time (targeting `v0.46.2`, patch)
