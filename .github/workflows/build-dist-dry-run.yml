@@ -1,0 +1,36 @@
+name: "Build Distribution (dry run)"
+
+# Runs the release build, attestation and verification of build-dist.yml
+# without publishing anything: no release, no container images, no SAM
+# application. It exists because release.yml only runs on a version tag, so
+# without this a change to the release build is first exercised by a real
+# release.
+#
+# The attestations it creates are real, signed by build-dist.yml, but bound
+# to a pull request or branch ref instead of a release tag. SECURITY.md tells
+# users to verify with --source-ref refs/tags/<version>, which rejects them.
+
+on:
+  pull_request:
+    paths:
+      - ".github/workflows/build-dist.yml"
+      - ".github/workflows/build-dist-dry-run.yml"
+      - ".github/workflows/release.yml"
+      - "Makefile"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Build Distribution
+    # Pull requests from forks get no OIDC token or attestations permission.
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+    permissions:
+      contents: read
+      id-token: write
+      attestations: write
+    uses: ./.github/workflows/build-dist.yml
+    with:
+      version: dry-run-${{ github.sha }}
