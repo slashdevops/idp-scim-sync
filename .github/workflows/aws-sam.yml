@@ -15,6 +15,12 @@ permissions:
 
 env:
   AWS_REGION: us-east-1
+  # The Serverless Application Repository API throttles. The CLI default
+  # (legacy mode, 2 retries) gave up on a TooManyRequestsException right
+  # after `sam publish` in the v0.46.4 release. Adaptive mode backs off and
+  # retries; both the AWS CLI and SAM CLI read these variables.
+  AWS_RETRY_MODE: adaptive
+  AWS_MAX_ATTEMPTS: "10"
 
 jobs:
   publish:
@@ -24,6 +30,11 @@ jobs:
       contents: read
       id-token: write
       actions: read
+    defaults:
+      # pipefail so an AWS CLI error piped into jq fails the step instead of
+      # turning into an empty value for the next one.
+      run:
+        shell: bash -eo pipefail {0}
     strategy:
       matrix:
         AWS_REGIONS:
@@ -116,20 +127,23 @@ jobs:
         env:
           AWS_PUBLIC_REGION: ${{ matrix.AWS_REGIONS }}
         run: |
-          AWS_SAM_APP_ARN=$(\
-            aws serverlessrepo list-applications --max-items 100 --region $AWS_PUBLIC_REGION \
-              | jq -c '.Applications[] | select(.ApplicationId | contains("idp-scim-sync"))' \
-              | jq -r '.ApplicationId' \
-            )
-          echo "arn=$AWS_SAM_APP_ARN" >> $GITHUB_OUTPUT
+          AWS_SAM_APP_ARN=$(
+            aws serverlessrepo list-applications --region "$AWS_PUBLIC_REGION" --output json \
+              | jq -r '.Applications[].ApplicationId | select(endswith(":applications/idp-scim-sync"))'
+          )
+          if [ -z "$AWS_SAM_APP_ARN" ]; then
+            echo "::error::application idp-scim-sync not found in the Serverless Application Repository in $AWS_PUBLIC_REGION"
+            exit 1
+          fi
+          echo "arn=$AWS_SAM_APP_ARN" >> "$GITHUB_OUTPUT"
 
       - name: Show AWS SAM Application ARN
         run: |
           echo ${{ steps.set-arn.outputs.arn }}
 
-      - name: Get the AWS SAM published application ARN
+      - name: Make the AWS SAM application public
         env:
           AWS_PUBLIC_REGION: ${{ matrix.AWS_REGIONS }}
           AWS_SAM_APP_ARN: ${{ steps.set-arn.outputs.arn }}
         run: |
-          aws serverlessrepo put-application-policy --application-id $AWS_SAM_APP_ARN --statements Principals='*',Actions='Deploy' --region $AWS_PUBLIC_REGION
+          aws serverlessrepo put-application-policy --application-id "$AWS_SAM_APP_ARN" --statements Principals='*',Actions='Deploy' --region "$AWS_PUBLIC_REGION"
