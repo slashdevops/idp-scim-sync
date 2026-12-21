@@ -42,6 +42,12 @@ deleted group and per group of a deleted user.
 deployment that is failing with the error above recovers on its first run after the upgrade,
 without editing the state file.
 
+**Dependencies.** `aws-sdk-go-v2` v1.51.1, `aws-sdk-go-v2/config` v1.34.2,
+`aws-sdk-go-v2/credentials` v1.22.2, `aws-sdk-go-v2/service/s3` v1.119.2,
+`aws-sdk-go-v2/service/secretsmanager` v1.53.2, `go-viper/mapstructure/v2` v2.6.0, and their
+indirect dependencies. CI uses `golangci/golangci-lint-action` v10.0.0 and
+`softprops/action-gh-release` v3.1.0.
+
 ## v0.46.2
 
 ### Groups with no members no longer re-run the membership sync every time (targeting `v0.46.2`, patch)
