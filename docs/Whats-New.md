@@ -2,6 +2,20 @@
 
 This document tracks notable changes, new features, and bug fixes across releases.
 
+## v0.46.5
+
+### The AWS SAM publish step retries throttling (targeting `v0.46.5`, patch)
+
+The `v0.46.4` release published its AWS SAM application, then failed to make it public: the
+Serverless Application Repository answered the next `ListApplications` call with
+`TooManyRequestsException`. The step piped the AWS CLI into `jq` without `pipefail`, so the error
+was hidden. The application ID came out empty, and the following step failed with `argument
+--application-id: expected one argument`. Re-running the job completed the release.
+
+The SAM workflow now retries throttled calls (`AWS_RETRY_MODE=adaptive`, `AWS_MAX_ATTEMPTS=10`),
+runs every step with `pipefail`, and stops with a clear error if the application is not found. The
+programs are unchanged.
+
 ## v0.46.4
 
 ### Release provenance moves to GitHub artifact attestations (targeting `v0.46.4`, patch)
